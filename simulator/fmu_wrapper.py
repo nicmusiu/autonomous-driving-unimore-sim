@@ -1,0 +1,118 @@
+from math import isfinite
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+from fmpy import extract, read_model_description
+from fmpy.fmi2 import FMU2Slave
+
+
+_FMI_TYPES = {
+    "Real": ("Real", float),
+    "Integer": ("Integer", int),
+    "Enumeration": ("Integer", int),
+    "Boolean": ("Boolean", bool),
+}
+
+
+class FMUWrapper:
+    """Manage one FMI 2.0 Co-Simulation instance and its communication time."""
+
+    def __init__(self, fmu_file):
+        self._fmu_file = str(fmu_file)
+        self._description = read_model_description(self._fmu_file)
+        if self._description.fmiVersion != "2.0" or self._description.coSimulation is None:
+            raise ValueError("Expected an FMI 2.0 Co-Simulation FMU")
+        self._variables = {v.name: v for v in self._description.modelVariables}
+        self._directory = None
+        self._fmu = None
+        self._initialized = False
+        self._time = None
+
+    def initialize(self, start_time, stop_time):
+        if self._directory is not None:
+            raise RuntimeError("Close the FMU before initializing it again")
+
+        self._directory = TemporaryDirectory(prefix="vehicle-fmu-")
+        try:
+            extract(self._fmu_file, unzipdir=self._directory.name)
+            fmu = FMU2Slave(
+                guid=self._description.guid,
+                unzipDirectory=self._directory.name,
+                modelIdentifier=self._description.coSimulation.modelIdentifier,
+                instanceName="instance1",
+            )
+            fmu.instantiate()
+            self._fmu = fmu
+            fmu.setupExperiment(startTime=start_time, stopTime=stop_time)
+            fmu.enterInitializationMode()
+            fmu.exitInitializationMode()
+            self._time = start_time
+            self._initialized = True
+        except BaseException as error:
+            try:
+                self.close()
+            except Exception as cleanup_error:
+                error.add_note(f"FMU cleanup also failed: {cleanup_error}")
+            raise
+
+    def _require_initialized(self):
+        if not self._initialized:
+            raise RuntimeError("Initialize the FMU before using it")
+
+    def _variable_access(self, name):
+        variable = self._variables.get(name)
+        if variable is None:
+            raise ValueError(f"FMU variable not found: {name}")
+        if variable.type not in _FMI_TYPES:
+            raise TypeError(f"Unsupported FMI type for {name}: {variable.type}")
+        suffix, convert = _FMI_TYPES[variable.type]
+        return variable, suffix, convert
+
+    def set_inputs(self, inputs):
+        """Write a dictionary of input names and values, grouped by FMI type."""
+        self._require_initialized()
+        groups = {}
+        for name, value in inputs.items():
+            variable, suffix, convert = self._variable_access(name)
+            if variable.causality != "input":
+                raise ValueError(f"FMU variable is not an input: {name}")
+            references, values = groups.setdefault(suffix, ([], []))
+            references.append(variable.valueReference)
+            values.append(convert(value))
+        for suffix, (references, values) in groups.items():
+            getattr(self._fmu, f"set{suffix}")(references, values)
+
+    def step(self, dt):
+        """Advance by dt seconds and return the doStep turnaround time in ms."""
+        self._require_initialized()
+        if not isfinite(dt) or dt <= 0:
+            raise ValueError("Step size must be finite and positive")
+        started = perf_counter()
+        self._fmu.doStep(currentCommunicationPoint=self._time, communicationStepSize=dt)
+        elapsed_ms = (perf_counter() - started) * 1e3
+        self._time += dt
+        return elapsed_ms
+
+    def get_output(self, variable_name):
+        """Read a named FMU signal, including readable internal signals."""
+        self._require_initialized()
+        variable, suffix, convert = self._variable_access(variable_name)
+        value = getattr(self._fmu, f"get{suffix}")([variable.valueReference])[0]
+        return convert(value)
+
+    def close(self):
+        """Release the instance and remove its extraction directory."""
+        fmu, self._fmu = self._fmu, None
+        directory, self._directory = self._directory, None
+        initialized, self._initialized = self._initialized, False
+        self._time = None
+        try:
+            if fmu is not None:
+                try:
+                    if initialized:
+                        fmu.terminate()
+                finally:
+                    fmu.freeInstance()
+        finally:
+            if directory is not None:
+                directory.cleanup()

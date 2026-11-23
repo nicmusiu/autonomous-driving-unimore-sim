@@ -1,0 +1,97 @@
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import call, patch
+
+from simulator import FMUWrapper
+
+
+class FMUWrapperTests(TestCase):
+    def setUp(self):
+        module = "simulator.fmu_wrapper"
+        types = ["Real", "Integer", "Enumeration", "Boolean", "String"]
+        variables = [
+            SimpleNamespace(name=kind, type=kind, valueReference=index, causality="input")
+            for index, kind in enumerate(types, start=1)
+        ]
+        variables.append(
+            SimpleNamespace(name="speed", type="Real", valueReference=6, causality="local")
+        )
+        description = SimpleNamespace(
+            fmiVersion="2.0",
+            guid="guid",
+            coSimulation=SimpleNamespace(modelIdentifier="vehicle"),
+            modelVariables=variables,
+        )
+        self.enterContext(patch(f"{module}.read_model_description", return_value=description))
+        self.extract = self.enterContext(patch(f"{module}.extract"))
+        factory = self.enterContext(patch(f"{module}.FMU2Slave"))
+        self.fmu = factory.return_value
+        self.wrapper = FMUWrapper("vehicle.fmu")
+        self.addCleanup(self.wrapper.close)
+
+    def test_typed_io_and_step_timing(self):
+        self.wrapper.initialize(2.0, 3.0)
+        self.assertEqual(self.fmu.mock_calls, [
+            call.instantiate(),
+            call.setupExperiment(startTime=2.0, stopTime=3.0),
+            call.enterInitializationMode(),
+            call.exitInitializationMode(),
+        ])
+        self.wrapper.set_inputs({"Real": 0.5, "Integer": 2, "Enumeration": 3, "Boolean": True})
+        self.fmu.setReal.assert_called_once_with([1], [0.5])
+        self.fmu.setInteger.assert_called_once_with([2, 3], [2, 3])
+        self.fmu.setBoolean.assert_called_once_with([4], [True])
+        self.fmu.getReal.return_value = [4.5]
+        self.fmu.getInteger.return_value = [3]
+        self.fmu.getBoolean.return_value = [1]
+        self.assertEqual(self.wrapper.get_output("speed"), 4.5)
+        self.fmu.getReal.assert_called_once_with([6])
+        self.assertEqual(self.wrapper.get_output("Integer"), 3)
+        self.assertEqual(self.wrapper.get_output("Enumeration"), 3)
+        self.assertEqual(self.fmu.getInteger.call_args_list, [call([2]), call([3])])
+        self.assertIs(self.wrapper.get_output("Boolean"), True)
+        self.fmu.getBoolean.assert_called_once_with([4])
+
+        with patch("simulator.fmu_wrapper.perf_counter", side_effect=[1, 1.002, 2, 2.003]):
+            self.assertAlmostEqual(self.wrapper.step(0.125), 2.0)
+            self.assertAlmostEqual(self.wrapper.step(0.25), 3.0)
+        self.assertEqual(self.fmu.doStep.call_args_list, [
+            call(currentCommunicationPoint=2.0, communicationStepSize=0.125),
+            call(currentCommunicationPoint=2.125, communicationStepSize=0.25),
+        ])
+
+    def test_invalid_variable_requests(self):
+        self.wrapper.initialize(0.0, 1.0)
+        with self.assertRaisesRegex(ValueError, "variable not found"):
+            self.wrapper.get_output("missing")
+        with self.assertRaisesRegex(TypeError, "Unsupported FMI type"):
+            self.wrapper.get_output("String")
+        with self.assertRaisesRegex(ValueError, "not an input"):
+            self.wrapper.set_inputs({"Real": 0.5, "speed": 1.0})
+        self.fmu.setReal.assert_not_called()
+
+    def test_initialization_failure_frees_instance_and_removes_directory(self):
+        self.fmu.setupExperiment.side_effect = RuntimeError("setup failed")
+        with self.assertRaisesRegex(RuntimeError, "setup failed"):
+            self.wrapper.initialize(0.0, 1.0)
+        self.fmu.terminate.assert_not_called()
+        self.fmu.freeInstance.assert_called_once()
+        self.assertFalse(Path(self.extract.call_args.kwargs["unzipdir"]).exists())
+
+    def test_extraction_failure_removes_directory(self):
+        self.extract.side_effect = RuntimeError("extraction failed")
+        with self.assertRaisesRegex(RuntimeError, "extraction failed"):
+            self.wrapper.initialize(0.0, 1.0)
+        self.fmu.instantiate.assert_not_called()
+        self.assertFalse(Path(self.extract.call_args.kwargs["unzipdir"]).exists())
+
+    def test_close_cleans_up_even_if_termination_fails(self):
+        self.wrapper.initialize(0.0, 1.0)
+        self.fmu.terminate.side_effect = RuntimeError("termination failed")
+        with self.assertRaisesRegex(RuntimeError, "termination failed"):
+            self.wrapper.close()
+        self.wrapper.close()
+        self.fmu.terminate.assert_called_once()
+        self.fmu.freeInstance.assert_called_once()
+        self.assertFalse(Path(self.extract.call_args.kwargs["unzipdir"]).exists())
