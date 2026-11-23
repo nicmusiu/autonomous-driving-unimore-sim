@@ -31,7 +31,11 @@ class FMUWrapperTests(TestCase):
         self.addCleanup(self.wrapper.close)
 
     def test_typed_io_and_step_timing(self):
+        self.assertIsNone(self.wrapper.time)
         self.wrapper.initialize(2.0, 3.0)
+        self.assertEqual(self.wrapper.time, 2.0)
+        with self.assertRaises(AttributeError):
+            self.wrapper.time = 5.0
         self.assertEqual(self.fmu.mock_calls, [
             call.instantiate(),
             call.setupExperiment(startTime=2.0, stopTime=3.0),
@@ -60,6 +64,36 @@ class FMUWrapperTests(TestCase):
             call(currentCommunicationPoint=2.0, communicationStepSize=0.125),
             call(currentCommunicationPoint=2.125, communicationStepSize=0.25),
         ])
+        self.assertEqual(self.wrapper.time, 2.375)
+        self.wrapper.close()
+        self.assertIsNone(self.wrapper.time)
+
+    def test_get_outputs_batches_mixed_types_and_preserves_request_order(self):
+        self.wrapper.initialize(0.0, 1.0)
+        self.fmu.getReal.return_value = [4.5, 0.5]
+        self.fmu.getInteger.return_value = [3, 2]
+        self.fmu.getBoolean.return_value = [1]
+        names = ["speed", "Enumeration", "Boolean", "Real", "Integer"]
+
+        outputs = self.wrapper.get_outputs(iter(names))
+
+        self.assertEqual(list(outputs), names)
+        self.assertEqual(outputs, dict(zip(names, [4.5, 3, True, 0.5, 2], strict=True)))
+        self.assertIs(outputs["Boolean"], True)
+        self.fmu.getReal.assert_called_once_with([6, 1])
+        self.fmu.getInteger.assert_called_once_with([3, 2])
+        self.fmu.getBoolean.assert_called_once_with([4])
+
+    def test_get_outputs_validates_batch_before_reading(self):
+        self.wrapper.initialize(0.0, 1.0)
+        self.assertEqual(self.wrapper.get_outputs([]), {})
+        with self.assertRaisesRegex(ValueError, "variable not found"):
+            self.wrapper.get_outputs(["speed", "missing"])
+        with self.assertRaisesRegex(TypeError, "Unsupported FMI type"):
+            self.wrapper.get_outputs(["speed", "String"])
+        self.fmu.getReal.assert_not_called()
+        self.fmu.getInteger.assert_not_called()
+        self.fmu.getBoolean.assert_not_called()
 
     def test_invalid_variable_requests(self):
         self.wrapper.initialize(0.0, 1.0)

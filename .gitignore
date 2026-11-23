@@ -1,0 +1,41 @@
+# Python environments, bytecode, and tool caches
+.venv/
+venv/
+env/
+.tox/
+.nox/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Python build and installation artifacts
+*.egg-info/
+.eggs/
+/build/
+/dist/
+
+# Benchmark output and local working directories
+/*.csv
+/*.png
+/*.pdf
+/*.svg
+/*.jpg
+/*.jpeg
+/*.webp
+/*.eps
+/*.ps
+/*.tif
+/*.tiff
+/results/
+/outputs/
+/plots/
+*.log
+.vscode/
+
+# Locally supplied FMU archives
+*.[fF][mM][uU]

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unimore-fmu-vehicle-simulation"
+version = "0.1.0"
+description = "Multirate FMI 2.0 Co-Simulation for a vehicle FMU"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "FMPy==0.3.32",
+    "numpy==2.5.5",
+    "matplotlib==3.11.2",
+    "pyzmq==27.3.0",
+]
+
+[project.optional-dependencies]
+# The test suite uses unittest from the Python standard library.
+dev = []
+
+[tool.setuptools]
+packages = ["simulator", "controllers", "communication"]
+py-modules = ["main", "run_simulator", "run_controller", "run_telemetry"]
+include-package-data = false

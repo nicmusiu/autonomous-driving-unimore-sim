@@ -82,6 +82,11 @@ class FMUWrapper:
         for suffix, (references, values) in groups.items():
             getattr(self._fmu, f"set{suffix}")(references, values)
 
+    @property
+    def time(self):
+        """Current communication time in seconds, or None while inactive."""
+        return self._time
+
     def step(self, dt):
         """Advance by dt seconds and return the doStep turnaround time in ms."""
         self._require_initialized()
@@ -99,6 +104,23 @@ class FMUWrapper:
         variable, suffix, convert = self._variable_access(variable_name)
         value = getattr(self._fmu, f"get{suffix}")([variable.valueReference])[0]
         return convert(value)
+
+    def get_outputs(self, variable_names):
+        """Return named signals in request order, using one read per FMI getter."""
+        self._require_initialized()
+        outputs = dict.fromkeys(variable_names)
+        groups = {}
+        for name in outputs:
+            variable, suffix, convert = self._variable_access(name)
+            names, references = groups.setdefault((suffix, convert), ([], []))
+            names.append(name)
+            references.append(variable.valueReference)
+
+        for (suffix, convert), (names, references) in groups.items():
+            values = getattr(self._fmu, f"get{suffix}")(references)
+            for name, value in zip(names, values, strict=True):
+                outputs[name] = convert(value)
+        return outputs
 
     def close(self):
         """Release the instance and remove its extraction directory."""
