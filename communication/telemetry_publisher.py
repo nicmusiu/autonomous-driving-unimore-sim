@@ -24,10 +24,10 @@ class TelemetryPublisher:
             self.close()
             raise
 
-    def publish(self, state: VehicleState) -> None:
+    def publish(self, state: VehicleState, *, additional_signals=None) -> None:
         """Send a state without waiting for subscribers or queue space."""
         try:
-            self._socket.send(encode_state(state), flags=zmq.DONTWAIT)
+            self._socket.send(encode_state(state, additional_signals=additional_signals), flags=zmq.DONTWAIT)
         except zmq.Again:
             pass
 

@@ -10,6 +10,7 @@ from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 import numpy as np
+import yaml
 
 import run_gui
 from communication.messages import CommandSample, TelemetrySample
@@ -29,9 +30,9 @@ class TrackVisualizationTests(TestCase):
         }), encoding="utf-8")
 
     def test_launcher_loads_configured_track_once(self):
-        model_path = Path(__file__).resolve().parents[1] / "config/models/example/model.json"
-        config = self.directory / "config.json"
-        config.write_text(json.dumps({
+        model_path = Path(__file__).resolve().parents[1] / "config/models/example/model.yaml"
+        config = self.directory / "config.yaml"
+        config.write_text(yaml.safe_dump({
             "scenario": {"track_file": self.track_path.name},
             "model": {"model_file": str(model_path)},
         }), encoding="utf-8")
@@ -70,8 +71,8 @@ class TrackVisualizationTests(TestCase):
         self.assertIsNone(dashboard.call_args.kwargs["track"])
 
     def test_invalid_track_reports_path_before_opening_subscriber(self):
-        config = self.directory / "config.json"
-        config.write_text(json.dumps({"scenario": {"track_file": "broken.json"}}), encoding="utf-8")
+        config = self.directory / "config.yaml"
+        config.write_text(yaml.safe_dump({"scenario": {"track_file": "broken.json"}}), encoding="utf-8")
         (self.directory / "broken.json").write_text("{broken", encoding="utf-8")
         with (
             patch("sys.argv", ["run_gui.py", "--config", str(config)]),
@@ -215,17 +216,18 @@ class TrackVisualizationTests(TestCase):
             from visualization.vehicle_item import VehicleItem
 
             app = mkQApp()
-            model = load_model(Path(__file__).resolve().parents[1] / "config/models/example/model.json")
+            model = load_model(Path(__file__).resolve().parents[1] / "config/models/example/model.yaml")
             item = VehicleItem(model)
             self.assertTrue(item._svg.isValid())
             width = (model.geometry.front_track + model.geometry.rear_track) / 2
-            anchor = QPointF(380 - 1.4 * 280 / model.geometry.wheelbase, 104 - 0.05 * 120 / width)
+            # The current artwork uses a nominal 150-pixel track span.
+            anchor = QPointF(380 - 1.4 * 280 / model.geometry.wheelbase, 104 - 0.05 * 150 / width)
             for yaw, expected in ((0, (1.4, -0.05)), (pi / 2, (0.05, 1.4)), (-pi / 2, (-0.05, -1.4))):
                 item.place(11, 23, yaw, QTransform())
                 front = item.mapToParent(QPointF(380, 104))
                 rear = item.mapToParent(QPointF(100, 104))
-                left = item.mapToParent(QPointF(380, 44))
-                right = item.mapToParent(QPointF(380, 164))
+                left = item.mapToParent(QPointF(380, 29))
+                right = item.mapToParent(QPointF(380, 179))
                 self.assertAlmostEqual((front - rear).manhattanLength(), model.geometry.wheelbase)
                 self.assertAlmostEqual((left - right).manhattanLength(), width)
                 np.testing.assert_allclose((front.x() - 11, front.y() - 23), expected)

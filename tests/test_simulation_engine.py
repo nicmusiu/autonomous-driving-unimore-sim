@@ -77,12 +77,9 @@ class SimulationEngineTests(TestCase):
             expected_events.extend([
                 ("apply", index, (index // 3) * 0.003),
                 ("step", index),
-                ("read", index + 1),
             ])
         self.assertEqual(events, expected_events)
-        np.testing.assert_allclose(result.time_s, np.arange(1, 8) * 0.001)
         np.testing.assert_array_equal(result.tat_ms, np.full(7, 0.25))
-        np.testing.assert_array_equal(result.outputs["velocity"], np.arange(11, 18))
 
     def test_accepts_roundoff_and_rejects_incompatible_timesteps(self):
         self.make_engine(dt_fmu=0.1, dt_controller=0.3)
@@ -94,26 +91,28 @@ class SimulationEngineTests(TestCase):
             self.make_engine().run(0.0, 0.0015)
         self.fmu.initialize.assert_not_called()
 
-    def test_telemetry_uses_its_own_grid_and_current_state(self):
+    def test_acquisition_uses_its_own_grid_and_current_state(self):
         telemetry = Mock()
         self.fmu.step.return_value = 0.25
         self.fmu.get_outputs.side_effect = lambda names: dict.fromkeys(names, self.fmu.step.call_count)
         self.controller.compute.return_value = VehicleCommand(1.0, 0.0, 0.0)
-        self.make_engine(telemetry_callback=telemetry, dt_telemetry=0.002).run(1.0, 1.006)
+        self.make_engine(sample_callback=telemetry, dt_sample=0.002).run(1.0, 1.006)
 
         samples = [call.args[0] for call in telemetry.call_args_list]
         self.assertEqual([state.sim_time for state in samples], [1.0, 1.002, 1.004, 1.006])
         self.assertEqual([state.longitudinal_velocity for state in samples], [0, 2, 4, 6])
+        self.assertEqual([item.args[1]["velocity"] for item in telemetry.call_args_list], [0, 2, 4, 6])
+        self.assertEqual([item.args[2] for item in telemetry.call_args_list], [None, 0.25, 0.25, 0.25])
         self.assertEqual([call.args[0] for call in self.controller.compute.call_args_list], [1.0, 1.003])
         self.assertEqual(self.fmu.step.call_count, 6)
 
-    def test_telemetry_requires_a_callback_and_an_aligned_period(self):
-        with self.assertRaisesRegex(ValueError, "dt_telemetry"):
-            self.make_engine(telemetry_callback=Mock(), dt_telemetry=0.0015)
+    def test_acquisition_requires_a_callback_and_an_aligned_period(self):
+        with self.assertRaisesRegex(ValueError, "dt_sample"):
+            self.make_engine(sample_callback=Mock(), dt_sample=0.0015)
         with self.assertRaisesRegex(ValueError, "together"):
-            self.make_engine(dt_telemetry=0.002)
+            self.make_engine(dt_sample=0.002)
         with self.assertRaisesRegex(ValueError, "together"):
-            self.make_engine(telemetry_callback=Mock())
+            self.make_engine(sample_callback=Mock())
 
     def test_default_mode_never_sleeps(self):
         self.fmu.get_outputs.side_effect = lambda names: dict.fromkeys(names, 0)
@@ -143,7 +142,7 @@ class SimulationEngineTests(TestCase):
         ):
             result = self.make_engine(
                 dt_controller=0.002, real_time=True,
-                telemetry_callback=telemetry, dt_telemetry=0.001,
+                sample_callback=telemetry, dt_sample=0.001,
             ).run(1.0, 1.003)
 
         np.testing.assert_allclose([item.args[0] for item in wait.call_args_list], [0.0008, 0.0006, 0.0003])

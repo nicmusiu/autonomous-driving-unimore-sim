@@ -40,4 +40,7 @@ htmlcov/
 # Locally supplied FMU archives
 *.[fF][mM][uU]
 /scenarios/*/*.json
-/config/models/SportsCarUnimore/model.json
+/config/models/*/*.json
+/config/models/*/*.yaml
+/config/models/*/*.yml
+!/config/models/example/model.yaml

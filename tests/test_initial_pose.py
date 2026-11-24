@@ -9,6 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import numpy as np
+import yaml
 
 import run_simulator
 from configuration import PlanarPose, ReferencePose, load_config
@@ -19,7 +20,7 @@ from scenarios.initial_pose import resolve_initial_pose
 class InitialPoseTests(TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
-        self.config_path = self.directory / "scenario.json"
+        self.config_path = self.directory / "scenario.yaml"
         self.track_path = self.directory / "center.json"
         self.geometry = {
             "X": [100, 100, 110, 100], "Y": [50, 60, 50, 50],
@@ -32,7 +33,7 @@ class InitialPoseTests(TestCase):
         self.track_path.write_text(json.dumps(geometry), encoding="utf-8")
 
     def write_config(self, **settings):
-        self.config_path.write_text(json.dumps(settings), encoding="utf-8")
+        self.config_path.write_text(yaml.safe_dump(settings), encoding="utf-8")
         return self.config_path
 
     def test_default_and_explicit_configuration(self):
@@ -133,15 +134,17 @@ class InitialPoseTests(TestCase):
                 self.assertIn(f"Initialization mode: {label}", output)
 
     def test_configured_scenario_monitors_without_publishing_or_initializing_from_track(self):
+        (self.directory / "logging.yaml").write_text("sample_period: 0.01\n", encoding="utf-8")
         loader, benchmark, _ = self.start_simulator(
             scenario={"track_file": "center.json"},
-            telemetry={"enabled": False, "period": 0.01},
+            simulation={"logging_file": "logging.yaml"},
+            telemetry={"enabled": False},
         )
         loader.assert_called_once()
         options = benchmark.call_args.kwargs
         self.assertIsNone(options["initial_pose"])
         self.assertIsNone(options["telemetry_callback"])
-        self.assertEqual(options["dt_telemetry"], 0.01)
+        self.assertEqual(options["logging"].sample_period, 0.01)
         self.assertTrue(callable(options["tracking_projection"]))
 
     def test_invalid_track_fails_before_opening_communication_or_running_fmu(self):

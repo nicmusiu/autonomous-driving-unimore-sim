@@ -76,13 +76,17 @@ class FMUWrapperTests(TestCase):
         self.assertIsNone(self.wrapper.time)
 
     def test_get_outputs_batches_mixed_types_and_preserves_request_order(self):
+        names = ["speed", "Enumeration", "Boolean", "Real", "Integer"]
+        self.wrapper.prepare_outputs(names)
+        self.extract.assert_not_called()
         self.wrapper.initialize(0.0, 1.0)
         self.fmu.getReal.return_value = [4.5, 0.5]
         self.fmu.getInteger.return_value = [3, 2]
         self.fmu.getBoolean.return_value = [1]
-        names = ["speed", "Enumeration", "Boolean", "Real", "Integer"]
 
-        outputs = self.wrapper.get_outputs(iter(names))
+        with patch.object(self.wrapper, "_variable_access") as lookup:
+            outputs = self.wrapper.get_outputs(iter(names))
+        lookup.assert_not_called()
 
         self.assertEqual(list(outputs), names)
         self.assertEqual(outputs, dict(zip(names, [4.5, 3, True, 0.5, 2], strict=True)))

@@ -1,25 +1,21 @@
+from csv import writer
+from math import isfinite
+
 import numpy as np
 
 from configuration import PlanarPose
 
+from .csv_logging import csv_value, load_logging_config
 from .fmu_wrapper import FMUWrapper
 from .simulation_engine import SimulationEngine
 
-# Outputs: vehicle speed, engine speed, gear and wheel angular speeds
-output_groups = {
-    "Vehicle speed": ["vehicle.body.sensors.velocitySensor.v[1]"],
-    "Engine speed": ["controlBus.engineBus.speed"],
-    "Current gear": ["controlBus.transmissionControlBus.currentGear"],
-    "Wheel speeds": [f"controlBus.wheel_{i}.hubData.w" for i in range(1, 5)],
-    "CPU time": ["CPUtime"],
-    "Event Counter": ["EventCounter"],
-}
-output_names = [name for group in output_groups.values() for name in group]
+FMU_DIAGNOSTICS = ("CPUtime", "EventCounter")
+
 state_variables = {
-    "longitudinal_velocity": output_groups["Vehicle speed"][0],
-    "engine_speed": output_groups["Engine speed"][0],
-    "current_gear": output_groups["Current gear"][0],
-    "wheel_angular_velocities": output_groups["Wheel speeds"],
+    "longitudinal_velocity": "vehicle.body.sensors.velocitySensor.v[1]",
+    "engine_speed": "controlBus.engineBus.speed",
+    "current_gear": "controlBus.transmissionControlBus.currentGear",
+    "wheel_angular_velocities": tuple(f"controlBus.wheel_{i}.hubData.w" for i in range(1, 5)),
     "position_x": "totalMass.r_cm_0[1]",
     "position_y": "totalMass.r_cm_0[2]",
     "chassis_x": "vehicle.motion.chassisFrame.r_0[1]",
@@ -50,38 +46,50 @@ def planar_initial_parameters(pose: PlanarPose | None):
 
 def run_vehicle(
     controller, csv_file, *, archive, duration, fmu_step, controller_period, initial_pose=None,
-    telemetry_callback=None, dt_telemetry=None, real_time=False, tracking_projection=None,
+    telemetry_callback=None, logging=None, real_time=False, tracking_projection=None,
 ):
-    engine = SimulationEngine(
-        FMUWrapper(archive, initial_parameters=planar_initial_parameters(initial_pose)),
-        controller,
-        dt_fmu=fmu_step,
-        dt_controller=controller_period,
-        state_variables=state_variables,
-        output_names=output_names,
-        telemetry_callback=telemetry_callback,
-        dt_telemetry=dt_telemetry,
-        real_time=real_time,
-        tracking_projection=tracking_projection,
-    )
-    result = engine.run(0.0, duration)
+    logging = logging or load_logging_config(None, fmu_step)
+    signals, aliases = zip(*logging.columns)
+    additional = dict(logging.additional_signals)
+    diagnostics = tuple(name for name in FMU_DIAGNOSTICS if name in signals)
+    fmu = FMUWrapper(archive, initial_parameters=planar_initial_parameters(initial_pose))
+    if additional:
+        try:
+            fmu.prepare_outputs(additional)
+        except (ValueError, TypeError) as error:
+            raise ValueError(f"Invalid additional_signals configuration: {error}") from error
+    with open(csv_file, "w", newline="", encoding="utf-8") as stream:
+        csv = writer(stream, lineterminator="\n")
+        csv.writerow((*aliases, *additional.values()))
+
+        def acquire(state, outputs, tat_ms):
+            extra = {name: value if value is not None and isfinite(value) else None
+                     for name in additional if (value := outputs[name]) is not None}
+            timing_outputs = {name: outputs[name] for name in diagnostics}
+            csv.writerow([*(csv_value(signal, state, timing_outputs, tat_ms) for signal in signals),
+                          *(extra.get(name) for name in additional)])
+            if telemetry_callback is not None:
+                if additional:
+                    telemetry_callback(state, additional_signals=extra)
+                else:
+                    telemetry_callback(state)
+
+        engine = SimulationEngine(
+            fmu,
+            controller,
+            dt_fmu=fmu_step,
+            dt_controller=controller_period,
+            state_variables=state_variables,
+            output_names=tuple(dict.fromkeys((*diagnostics, *additional))),
+            sample_callback=acquire,
+            dt_sample=logging.sample_period,
+            real_time=real_time,
+            tracking_projection=tracking_projection,
+        )
+        result = engine.run(0.0, duration)
     tat_ms = result.tat_ms
     total_loop_time_s = result.total_loop_time_s
-    n_steps = len(result.time_s)
-
-    tracking_columns = np.full((n_steps, 3), np.nan)
-    for index, error in result.tracking.items():
-        if index > 0:
-            tracking_columns[index - 1] = error.s, error.lateral_error, error.heading_error
-    np.savetxt(
-        csv_file,
-        np.column_stack([result.time_s, tat_ms, *(result.outputs[name] for name in output_names),
-                         tracking_columns]),
-        delimiter=",",
-        header=",".join(["time_s", "tat_ms", *output_names, "tracking_s_m", "lateral_error_m",
-                         "heading_error_rad"]),
-        comments="",
-    )
+    n_steps = len(tat_ms)
 
     total_step_time_s = np.sum(tat_ms) / 1e3
     simulated_time_s = n_steps * fmu_step

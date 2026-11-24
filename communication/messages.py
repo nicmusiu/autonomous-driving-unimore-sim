@@ -49,6 +49,7 @@ class TelemetrySample:
     tracking_s: float | None = None
     lateral_error: float | None = None
     heading_error: float | None = None
+    additional_signals: dict[str, float | int | bool | None] | None = None
 
 
 def _encode(message):
@@ -68,8 +69,13 @@ def _number(value):
     return value
 
 
-def encode_state(state: VehicleState | TelemetrySample) -> bytes:
+def encode_state(state: VehicleState | TelemetrySample, *, additional_signals=None) -> bytes:
     fields = asdict(state)
+    extras = fields.pop("additional_signals", None)
+    if additional_signals is not None:
+        extras = additional_signals
+    if extras:
+        fields["additional_signals"] = extras
     command = fields.pop("applied_command")
     for name in _FEEDBACK_FIELDS:
         if fields[name] is None or not isfinite(fields[name]):
@@ -90,6 +96,12 @@ def decode_telemetry(payload: bytes) -> TelemetrySample:
         if not (0 <= command.throttle <= 1 and 0 <= command.brake <= 1):
             raise ValueError("Expected normalized command pedals")
     state = TelemetrySample(**fields)
+    extras = state.additional_signals
+    if extras is not None:
+        if not isinstance(extras, dict):
+            raise ValueError("Expected an additional_signals object")
+        extras = {name: value if value is None or type(value) is bool else _number(value)
+                  for name, value in extras.items()}
     if not isinstance(state.wheel_angular_velocities, list) or len(state.wheel_angular_velocities) != 4:
         raise ValueError("Expected four wheel angular velocities")
     if type(state.current_gear) is not int:
@@ -105,6 +117,7 @@ def decode_telemetry(payload: bytes) -> TelemetrySample:
             for name in _FEEDBACK_FIELDS if (value := getattr(state, name)) is not None
         },
         applied_command=command,
+        additional_signals=extras,
     )
 
 
@@ -112,6 +125,7 @@ def decode_state(payload: bytes) -> VehicleState:
     from simulator.simulation_engine import VehicleState
 
     fields = vars(decode_telemetry(payload)).copy()
+    fields.pop("additional_signals")
     command = fields.pop("applied_command")
     if command is not None:
         from controllers import VehicleCommand

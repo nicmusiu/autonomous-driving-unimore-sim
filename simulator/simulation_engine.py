@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from math import atan2, isfinite
 from time import perf_counter, sleep
 from typing import TYPE_CHECKING, Callable
@@ -61,11 +61,8 @@ class VehicleState:
 
 @dataclass
 class SimulationResult:
-    time_s: np.ndarray
     tat_ms: np.ndarray
-    outputs: dict[str, np.ndarray]
     total_loop_time_s: float
-    tracking: dict[int, TrackingError] = field(default_factory=dict)
 
 
 class SimulationEngine:
@@ -78,8 +75,8 @@ class SimulationEngine:
         dt_controller: float,
         state_variables,
         output_names=(),
-        telemetry_callback: Callable[[VehicleState], None] | None = None,
-        dt_telemetry: float | None = None,
+        sample_callback: Callable[[VehicleState, dict, float | None], None] | None = None,
+        dt_sample: float | None = None,
         real_time: bool = False,
         tracking_projection: Callable[[float, float, float], TrackingError] | None = None,
     ):
@@ -87,25 +84,24 @@ class SimulationEngine:
 
         Map wheel_angular_velocities to four FMU names in wheel order.
         Map rear_wheel_centers to the (X, Y) FMU names of each rear wheel.
-        If configured, telemetry starts at initialization and runs at each
+        If configured, acquisition starts at initialization and runs at each
         aligned communication point, including the final point if aligned.
         With real_time enabled, wait for each completed step's wall-clock deadline.
         """
         if not isfinite(dt_fmu) or dt_fmu <= 0:
             raise ValueError("dt_fmu must be finite and positive")
         self._controller_steps = _step_count(dt_controller, dt_fmu, "dt_controller")
-        if (telemetry_callback is None and tracking_projection is None) != (dt_telemetry is None):
-            raise ValueError("Specify dt_telemetry together with telemetry or tracking projection")
-        self._telemetry_callback = telemetry_callback
+        if (sample_callback is None) != (dt_sample is None):
+            raise ValueError("Specify sample_callback and dt_sample together")
+        self._sample_callback = sample_callback
         self._tracking_projection = tracking_projection
-        self._telemetry_steps = (
-            None if dt_telemetry is None else _step_count(dt_telemetry, dt_fmu, "dt_telemetry")
+        self._sample_steps = (
+            None if dt_sample is None else _step_count(dt_sample, dt_fmu, "dt_sample")
         )
         self._fmu = fmu
         self._controller = controller
         self._dt_fmu = dt_fmu
         self._real_time = real_time
-        self._output_names = tuple(output_names)
         self._state_names = (
             state_variables["longitudinal_velocity"],
             state_variables["engine_speed"],
@@ -130,16 +126,11 @@ class SimulationEngine:
         names = dict.fromkeys(
             (*self._state_names, *self._feedback_names.values(), *self._yaw_names, *self._rear_wheel_names)
         )
-        self._initial_state_names = tuple(names)
-        self._unrecorded_state_names = tuple(name for name in names if name not in self._output_names)
+        self._state_read_names = tuple(names)
+        self._output_names = tuple(output_names)
+        self._sample_read_names = tuple(dict.fromkeys((*names, *self._output_names)))
 
-    def _read_state(self, sim_time, recorded):
-        if recorded is None:
-            values = self._fmu.get_outputs(self._initial_state_names)
-        elif self._unrecorded_state_names:
-            values = recorded | self._fmu.get_outputs(self._unrecorded_state_names)
-        else:
-            values = recorded
+    def _make_state(self, sim_time, values):
         velocity, engine_speed, gear, *wheels = (values[name] for name in self._state_names)
         feedback = {field: values[name] for field, name in self._feedback_names.items()}
         if self._yaw_names:
@@ -153,38 +144,34 @@ class SimulationEngine:
                 feedback["rear_axle_y"] = (left_y + right_y) * 0.5
         return VehicleState(sim_time, velocity, engine_speed, int(gear), tuple(wheels), **feedback)
 
-    def _monitoring_due(self, step_index):
-        return self._telemetry_steps is not None and step_index % self._telemetry_steps == 0
+    def _sample_due(self, step_index):
+        return self._sample_steps is not None and step_index % self._sample_steps == 0
 
-    def _monitor(self, index, state, command, tracking):
+    def _acquire(self, state, command, values, step_tat):
         pose = (state.com_x, state.com_y, state.yaw)
         metrics = {}
         if self._tracking_projection is not None and all(value is not None and isfinite(value) for value in pose):
             error = self._tracking_projection(*pose)
-            tracking[index] = error
             metrics = dict(tracking_s=error.s, lateral_error=error.lateral_error,
                            heading_error=error.heading_error)
-        if self._telemetry_callback is not None:
-            self._telemetry_callback(replace(state, applied_command=command, **metrics))
+        self._sample_callback(replace(state, applied_command=command, **metrics),
+                              {name: values[name] for name in self._output_names}, step_tat)
 
     def run(self, start_time: float, stop_time: float) -> SimulationResult:
-        """Initialize, step, and close the FMU, recording post-step samples."""
+        """Run the FMU and acquire timestamped samples on the configured grid."""
         n_steps = _step_count(stop_time - start_time, self._dt_fmu, "Simulation duration")
-        time_s = np.empty(n_steps)
         tat_ms = np.empty(n_steps)
-        outputs = {name: np.empty(n_steps) for name in self._output_names}
-        tracking = {}
 
         try:
             self._fmu.initialize(start_time, stop_time)
-            recorded = None
             loop_started = perf_counter()
             for index in range(n_steps):
                 sim_time = start_time + index * self._dt_fmu
                 controller_due = index % self._controller_steps == 0
-                monitoring_due = self._monitoring_due(index)
-                if controller_due or monitoring_due:
-                    state = self._read_state(sim_time, recorded)
+                sample_due = self._sample_due(index)
+                if controller_due or sample_due:
+                    values = self._fmu.get_outputs(self._sample_read_names if sample_due else self._state_read_names)
+                    state = self._make_state(sim_time, values)
                 if controller_due:
                     command = self._controller.compute(sim_time, state)
                     inputs = {
@@ -193,23 +180,20 @@ class SimulationEngine:
                         "steering": command.steering,
                     }
                 self._fmu.set_inputs(inputs)
-                if monitoring_due:
-                    self._monitor(index, state, command, tracking)
+                if sample_due:
+                    self._acquire(state, command, values, tat_ms[index - 1] if index else None)
                 tat_ms[index] = self._fmu.step(self._dt_fmu)
-                time_s[index] = sim_time + self._dt_fmu
-                recorded = self._fmu.get_outputs(self._output_names)
-                for name, value in recorded.items():
-                    outputs[name][index] = value
                 if self._real_time:
                     deadline = loop_started + (index + 1) * self._dt_fmu
                     remaining = deadline - perf_counter()
                     if remaining > 0:
                         sleep(remaining)
-            if self._monitoring_due(n_steps):
-                final_state = self._read_state(start_time + n_steps * self._dt_fmu, recorded)
-                self._monitor(n_steps, final_state, command, tracking)
+            if self._sample_due(n_steps):
+                values = self._fmu.get_outputs(self._sample_read_names)
+                final_state = self._make_state(start_time + n_steps * self._dt_fmu, values)
+                self._acquire(final_state, command, values, tat_ms[-1])
             total_loop_time_s = perf_counter() - loop_started
         finally:
             self._fmu.close()
 
-        return SimulationResult(time_s, tat_ms, outputs, total_loop_time_s, tracking)
+        return SimulationResult(tat_ms, total_loop_time_s)

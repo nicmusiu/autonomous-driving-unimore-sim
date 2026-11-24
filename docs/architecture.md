@@ -1,8 +1,8 @@
 # Architecture
 
-- `configuration.py` parses the shared JSON and resolves asset paths. The controller loads the model and track at startup. The simulator loads the track for reference initialization and shares that instance with the local controller if needed. The GUI loads track geometry once for display.
+- `configuration.py` parses the shared YAML and resolves asset paths. The controller loads the model and track at startup. The simulator loads the track for reference initialization and shares that instance with the local controller if needed. The GUI loads track geometry once for display.
 - `simulator/vehicle_run.py` owns vehicle-specific FMI variable mappings, CSV output and run timing summaries. `simulator/fmu_wrapper.py` owns FMI 2.0 Co-Simulation initialization, typed batched access, stepping and resource cleanup.
-- `simulator/simulation_engine.py` schedules controller updates and telemetry using integer communication step counts. It reads feedback and computes commands at controller boundaries before the next FMU step. It holds each command until the next update. Telemetry pairs the current state with the applied command, including the new command at a controller boundary. CSV samples are post-step. Optional pacing sleeps to absolute wall-clock deadlines and runs immediately after overruns.
+- `simulator/simulation_engine.py` schedules controller updates and acquisition using integer communication step counts. It reads feedback and computes commands at controller boundaries before the next FMU step. It holds each command until the next update. The simulator launcher enables pacing by default. Pacing sleeps to absolute wall-clock deadlines and runs immediately after overruns. Use `--no-real-time` for unpaced execution.
 - `controllers/pure_pursuit.py` computes steering from the rear axle position, chassis yaw and forward track geometry. `controllers/longitudinal.py` computes mutually exclusive throttle and brake from chassis longitudinal speed. Both outputs are combined into a `VehicleCommand`.
 - A local controller runs in process. A remote controller implements the same interface using synchronous JSON REQ/REP with timeouts. Telemetry is a separate best-effort JSON PUB/SUB stream. Missing telemetry is normal and cannot delay the simulation.
 - `visualization/` renders telemetry and static track geometry. It displays speed, RPM, gear, body dynamics and driver inputs with bounded CoM trajectory history. Track Overview, Follow Vehicle, Ego-centric and Reset View affect only the camera. Ego-centric uses one rigid transform on the existing plot items, with right and forward distances relative to the vehicle.
@@ -17,7 +17,7 @@ The FMU must support the available FMI 2.0 Co-Simulation workflow and the signal
 {"X":[0,10],"Y":[0,0],"Yaw":[0,0],"Xl":[0,10],"Yl":[2,2],"Xr":[0,10],"Yr":[-2,-2]}
 ```
 
-`models.load_model` reads immutable SI parameters for geometry, mass properties, chassis-local reference points, steering and tires. See the [synthetic model](../config/models/example/model.json). Steering wheel command equals steering ratio times equivalent road-wheel angle before the configured command limits are applied. These limits are operational settings. The model JSON supplies controller parameters and does not overwrite FMU physics.
+`models.load_model` reads immutable SI parameters for geometry, mass properties, chassis-local reference points, steering and tires. See the [synthetic model](../config/models/example/model.yaml). Steering wheel command equals steering ratio times equivalent road-wheel angle before the configured command limits are applied. These limits are operational settings. The model YAML supplies controller parameters and does not overwrite FMU physics.
 
 ## Coordinate conventions and limitations
 
@@ -33,6 +33,16 @@ Keep proprietary archives, original tracks and private model files local. Git ig
 
 The simulator projects the total center of mass onto the closest segment of the reference polyline. The segment direction defines the reference heading. Positive lateral error is left of that direction, and positive heading error is counterclockwise. Heading error wraps to `[-π, π)`. The abscissa `s` is cumulative polyline length in meters from the first point. A closed polyline repeats its first point, and its abscissa wraps to zero at the seam. Zero-length segments are skipped. At junctions or crossings, the closest segment can change abruptly. Monitoring uses the center of mass, while Pure Pursuit continues to use the rear axle.
 
-With a configured scenario, the simulator precomputes segment geometry at startup and projects once per `telemetry.period` sample, including when publishing is disabled. Sampling starts at initialization and includes the final communication point when aligned. Telemetry adds optional `tracking_s`, `lateral_error`, and `heading_error` in meters, meters, and radians. The GUI displays heading error in degrees.
+With a configured scenario, the simulator precomputes segment geometry at startup and projects once per acquisition. Telemetry includes optional `tracking_s`, `lateral_error`, and `heading_error` in meters, meters, and radians. The GUI displays heading error in degrees. Without a scenario or valid pose, the dashboard displays N/A.
 
-The existing post-step CSV rows and columns are preserved. The appended columns `tracking_s_m`, `lateral_error_m`, and `heading_error_rad` contain values only at aligned timestamps with valid tracking data. Other rows contain `nan`. The initial sample has no post-step CSV row. Without a scenario or valid pose, telemetry omits the tracking fields and the dashboard displays N/A.
+## Acquisition and CSV
+
+`simulation.logging_file` resolves relative to the simulation YAML. Its `sample_period` defines the only acquisition grid for vehicle state, applied commands, tracking, CSV and optional telemetry. The first row is at initialization. The final communication point is included when it falls on the grid. The controller retains its own period and shares the vehicle state read at coincident timestamps.
+
+Each timestamp carries the command applied for the next step. At the final point, the sample carries the last command held by the FMU. The optional `tat_ms` diagnostic measures the single FMU step ending at the timestamp, so the initial sample leaves it blank. Genuinely unavailable values such as tracking without a scenario are also blank. No values are interpolated or filled from earlier rows.
+
+The ordered `signals` mapping in [logging.yaml](../config/logging.yaml) lists selectable names and default aliases. Comment out a signal entry to omit it from CSV. Wheel-speed keys use the existing one-based wheel order. The available FMU diagnostics are `CPUtime` and `EventCounter`. The CSV selection leaves the telemetry payload and controller input intact.
+
+Use `additional_signals` to map exact FMI variable names to CSV aliases. These columns follow the standard columns, in configuration order. Types and value references are checked before the run. Additional Real, Integer, Enumeration, and Boolean values are read in the same acquisition batch and published in the optional telemetry object `additional_signals`, keyed by exact FMU name. An empty section adds no fields. Comment out an entry to disable it for both outputs.
+
+Aliases label the original values and units. In particular, the default `rpm [rad/s]` column still contains engine angular speed in radians per second. The GUI continues to display engine speed in RPM.

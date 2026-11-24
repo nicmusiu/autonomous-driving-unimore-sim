@@ -1,4 +1,3 @@
-import json
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -6,6 +5,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
+
+import yaml
 
 import run_controller
 import run_gui
@@ -16,14 +17,15 @@ from configuration import Configuration, PlanarPose, load_config
 class ConfigurationTests(TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
-        self.path = self.directory / "configuration.json"
+        self.path = self.directory / "configuration.yaml"
 
     def write(self, values):
-        self.path.write_text(json.dumps(values), encoding="utf-8")
+        self.path.write_text(yaml.safe_dump(values), encoding="utf-8")
         return self.path
 
     def test_omitted_values_preserve_defaults(self):
         self.assertEqual(load_config(), Configuration())
+        self.assertTrue(load_config().simulation.real_time)
         self.assertEqual(load_config(self.write({})), Configuration())
         self.assertIsNone(load_config(self.write({"initial_pose": None})).initial_pose)
         self.assertEqual(load_config(self.write({"initial_pose": {}})).initial_pose, PlanarPose())
@@ -34,11 +36,25 @@ class ConfigurationTests(TestCase):
         self.assertEqual(config.simulation.csv, self.directory / "results/run.csv")
 
     def test_missing_and_malformed_files(self):
-        with self.assertRaisesRegex(ValueError, "Invalid configuration.*configuration.json"):
+        with self.assertRaisesRegex(ValueError, "Invalid configuration.*configuration.yaml"):
             load_config(self.path)
-        self.path.write_text("{!", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Expecting property name"):
+        self.path.write_text("simulation: [", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "while parsing"):
             load_config(self.path)
+
+    def test_rejects_legacy_extension_and_unsafe_or_duplicate_yaml(self):
+        legacy = self.path.with_suffix(".json")
+        legacy.write_text("{}", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"\.yaml or \.yml"):
+            load_config(legacy)
+        for content, message in (
+            ("simulation: !!python/object:builtins.object {}", "could not determine a constructor"),
+            ("simulation:\n  duration: 10\n  duration: 20\n", "Duplicate field 'duration'"),
+        ):
+            with self.subTest(content=content):
+                self.path.write_text(content, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    load_config(self.path)
 
     def test_unknown_fields_types_ranges_and_misaligned_periods(self):
         for values, field in (
@@ -53,7 +69,7 @@ class ConfigurationTests(TestCase):
             ({"controller": {"endpoint": "tcp://localhost"}}, "controller.endpoint"),
             ({"controller": {"period": 0.0015}}, "controller.period"),
             ({"controller": {"type": "sine"}}, "controller.type"),
-            ({"telemetry": {"period": 0.0015}}, "telemetry.period"),
+            ({"simulation": {"logging_file": []}}, "simulation.logging_file"),
             ({"gui": {"refresh_rate": float("inf")}}, "gui.refresh_rate"),
             ({"gui": {"history_size": True}}, "gui.history_size"),
         ):
@@ -62,10 +78,10 @@ class ConfigurationTests(TestCase):
 
     def test_shared_file_is_consumed_by_all_launchers_with_cli_precedence(self):
         path = str(self.write({
-            "simulation": {"duration": 0.06, "real_time": True, "csv": "json.csv"},
+            "simulation": {"duration": 0.06, "real_time": True, "csv": "configured.csv"},
             "initial_pose": {"x": 100, "y": 20, "yaw": 0.5},
             "controller": {"endpoint": "tcp://127.0.0.1:6000", "period": 0.03},
-            "telemetry": {"enabled": True, "period": 0.01, "endpoint": "tcp://127.0.0.1:6001"},
+            "telemetry": {"enabled": True, "endpoint": "tcp://127.0.0.1:6001"},
             "gui": {"refresh_rate": 25, "history_size": 100},
         }))
         with (
@@ -109,6 +125,25 @@ class ConfigurationTests(TestCase):
         self.assertEqual(dashboard.call_args.kwargs["refresh_rate"], 25)
         self.assertEqual(dashboard.call_args.args[1]._samples.maxlen, 7)
 
+    def test_real_time_cli_default_and_overrides(self):
+        for simulation, flags, expected in (
+            ({}, [], True),
+            ({}, ["--no-real-time"], False),
+            ({"real_time": False}, [], False),
+            ({"real_time": False}, ["--real-time"], True),
+            ({"real_time": True}, ["--no-real-time"], False),
+        ):
+            with self.subTest(simulation=simulation, flags=flags):
+                path = str(self.write({"simulation": simulation}))
+                with (
+                    patch("sys.argv", ["run_simulator.py", "--config", path, *flags]),
+                    patch("run_simulator.RemoteController"),
+                    patch("run_simulator.run_vehicle") as run,
+                    redirect_stdout(StringIO()),
+                ):
+                    run_simulator.main()
+                self.assertIs(run.call_args.kwargs["real_time"], expected)
+
     def test_local_mode_and_legacy_telemetry_endpoint_enable(self):
         path = str(self.write({"controller": {"mode": "local"}}))
         with (
@@ -124,5 +159,5 @@ class ConfigurationTests(TestCase):
         publisher.assert_called_once_with("tcp://127.0.0.1:6003")
         self.assertIs(benchmark.call_args.args[0], factory.return_value)
         self.assertTrue(benchmark.call_args.kwargs["real_time"])
-        self.assertEqual(benchmark.call_args.kwargs["dt_telemetry"], 0.02)
+        self.assertEqual(benchmark.call_args.kwargs["logging"].sample_period, 0.02)
         self.assertIsNone(benchmark.call_args.kwargs["initial_pose"])

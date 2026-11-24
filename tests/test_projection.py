@@ -1,5 +1,5 @@
 from csv import DictReader
-from math import isclose, isnan, pi
+from math import isclose, pi
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -11,6 +11,7 @@ from communication.messages import decode_telemetry, encode_state
 from controllers import VehicleCommand
 from scenarios.projection import TrackProjection, project_to_track
 from scenarios.track import TrackData
+from simulator.csv_logging import load_logging_config
 from simulator.vehicle_run import run_vehicle, state_variables
 
 
@@ -65,13 +66,15 @@ class ProjectionTests(TestCase):
                 controller.compute.return_value = VehicleCommand(0.5, 0, 0)
                 projection = Mock(wraps=TrackProjection(track))
                 path = Path(directory) / "tracking.csv"
+                settings = path.with_suffix(".yaml")
+                settings.write_text("sample_period: 0.002\n", encoding="utf-8")
                 with patch("simulator.vehicle_run.FMUWrapper", return_value=fmu):
-                    result = run_vehicle(
+                    run_vehicle(
                         controller, path, archive="unused.fmu", duration=0.006, fmu_step=0.001,
-                        controller_period=0.003, dt_telemetry=0.002, tracking_projection=projection,
+                        controller_period=0.003, logging=load_logging_config(settings, 0.001),
+                        tracking_projection=projection,
                         telemetry_callback=samples.append if publish else None,
                     )
-                self.assertEqual(list(result.tracking), [0, 2, 4, 6])
                 self.assertEqual([call.args for call in projection.call_args_list],
                                  [(0, -2, 0), (2, -2, 0), (4, -2, 0), (6, -2, 0)])
                 self.assertEqual(fmu.step.call_count, 6)
@@ -79,15 +82,15 @@ class ProjectionTests(TestCase):
                                     for call in controller.compute.call_args_list))
                 with path.open() as stream:
                     rows = list(DictReader(stream))
-                self.assertEqual(len(rows), 6)
-                for index, row in enumerate(rows, 1):
-                    self.assertTrue(isclose(float(row["time_s"]), index * 0.001))
-                    if index % 2:
-                        self.assertTrue(isnan(float(row["lateral_error_m"])))
-                    else:
-                        self.assertEqual(float(row["tracking_s_m"]), index)
-                        self.assertEqual(float(row["lateral_error_m"]), -2)
-                        self.assertEqual(float(row["heading_error_rad"]), 0)
+                self.assertEqual(len(rows), 4)
+                for index, row in zip((0, 2, 4, 6), rows, strict=True):
+                    self.assertTrue(isclose(float(row["t [s]"]), index * 0.001))
+                    self.assertEqual(float(row["x [m]"]), index)
+                    self.assertEqual(float(row["s [m]"]), index)
+                    self.assertEqual(float(row["ey [m]"]), -2)
+                    self.assertEqual(float(row["epsi [rad]"]), 0)
+                    self.assertEqual(float(row["throttle [1]"]), 0.5)
+                    self.assertEqual(row["tat [ms]"], "0.1" if index else "")
         self.assertEqual(len(samples), 4)
         decoded = decode_telemetry(encode_state(samples[-1]))
         self.assertEqual((decoded.sim_time, decoded.tracking_s, decoded.lateral_error, decoded.heading_error),

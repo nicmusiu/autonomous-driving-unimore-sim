@@ -1,8 +1,9 @@
-import json
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+
+import yaml
 
 from configuration import Configuration, ReferencePose, load_config
 from models import ModelData, load_model
@@ -11,7 +12,7 @@ from models import ModelData, load_model
 class VehicleModelTests(TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
-        self.path = self.directory / "model.json"
+        self.path = self.directory / "model.yaml"
         self.model = {
             "name": "Synthetic test vehicle",
             "geometry": {"wheelbase": 3, "lf": 1, "lr": 2, "front_track": 1.6, "rear_track": 1.7},
@@ -26,7 +27,7 @@ class VehicleModelTests(TestCase):
 
     def write(self, values, path=None):
         path = self.path if path is None else path
-        path.write_text(json.dumps(values), encoding="utf-8")
+        path.write_text(yaml.safe_dump(values), encoding="utf-8")
         return path
 
     def test_model_parameters_are_typed_and_immutable(self):
@@ -86,20 +87,20 @@ class VehicleModelTests(TestCase):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
                 load_model(self.write(self.model | changes))
 
-    def test_invalid_json_and_missing_model_file(self):
-        with self.assertRaisesRegex(ValueError, "Invalid vehicle model.*model.json"):
+    def test_invalid_yaml_and_missing_model_file(self):
+        with self.assertRaisesRegex(ValueError, "Invalid vehicle model.*model.yaml"):
             load_model(self.path)
         self.path.write_text("{invalid", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Invalid vehicle model"):
             load_model(self.path)
 
     def test_shared_config_resolves_path_without_opening_model(self):
-        path = self.directory / "run.json"
+        path = self.directory / "run.yaml"
         cfg = load_config(self.write({
             "scenario": {"track_file": "center.json"}, "initial_pose": {"reference_index": 2},
-            "model": {"model_file": "models/not-present.json"},
+            "model": {"model_file": "models/not-present.yaml"},
         }, path))
-        self.assertEqual(cfg.model.model_file, self.directory / "models/not-present.json")
+        self.assertEqual(cfg.model.model_file, self.directory / "models/not-present.yaml")
         self.assertEqual(cfg.scenario.track_file, self.directory / "center.json")
         self.assertEqual(cfg.initial_pose, ReferencePose(2))
 
@@ -110,7 +111,7 @@ class VehicleModelTests(TestCase):
         for section, message in (
             ({}, "model.model_file is required"),
             ({"model_file": ""}, "nonempty path string"),
-            ({"model_file": "test.json", "mass": 1}, "Unknown field model.mass"),
+            ({"model_file": "test.yaml", "mass": 1}, "Unknown field model.mass"),
         ):
             with self.subTest(section=section), self.assertRaisesRegex(ValueError, message):
                 load_config(self.write({"model": section}))

@@ -1,7 +1,8 @@
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+
+import yaml
 
 from configuration import ProportionalSpeedConfig, load_config
 from controllers.longitudinal import ProportionalSpeedController
@@ -29,10 +30,10 @@ class LongitudinalControlTests(TestCase):
 
     def test_configuration_defaults_and_rejects_negative_gains(self):
         with TemporaryDirectory() as folder:
-            path = Path(folder) / "test.json"
+            path = Path(folder) / "test.yaml"
 
             def parse(settings):
-                path.write_text(json.dumps({"controller": {"pure_pursuit": settings}}), encoding="utf-8")
+                path.write_text(yaml.safe_dump({"controller": {"pure_pursuit": settings}}), encoding="utf-8")
                 return load_config(path).controller.pure_pursuit
 
             self.assertEqual(parse({}).speed_control, ProportionalSpeedConfig(5, 0.2, 0.1))

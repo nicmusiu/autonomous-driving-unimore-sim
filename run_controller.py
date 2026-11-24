@@ -8,7 +8,7 @@ from controllers.factory import make_controller
 
 def main():
     parser = argparse.ArgumentParser(description="Serve vehicle commands over ZeroMQ.")
-    parser.add_argument("--config", default="config/simulation.json", help="Path to shared JSON configuration")
+    parser.add_argument("--config", default="config/simulation.yaml", help="Path to shared YAML configuration")
     parser.add_argument("--endpoint")
     args = parser.parse_args()
     try:

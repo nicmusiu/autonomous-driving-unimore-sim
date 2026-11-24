@@ -23,6 +23,7 @@ class FMUWrapper:
         if self._description.fmiVersion != "2.0" or self._description.coSimulation is None:
             raise ValueError("Expected an FMI 2.0 Co-Simulation FMU")
         self._variables = {v.name: v for v in self._description.modelVariables}
+        self._output_access = {}
         self._directory = None
         self._fmu = None
         self._initialized = False
@@ -134,16 +135,24 @@ class FMUWrapper:
         outputs = dict.fromkeys(variable_names)
         groups = {}
         for name in outputs:
-            variable, suffix, convert = self._variable_access(name)
+            if name not in self._output_access:
+                self.prepare_outputs((name,))
+            reference, suffix, convert = self._output_access[name]
             names, references = groups.setdefault((suffix, convert), ([], []))
             names.append(name)
-            references.append(variable.valueReference)
+            references.append(reference)
 
         for (suffix, convert), (names, references) in groups.items():
             values = getattr(self._fmu, f"get{suffix}")(references)
             for name, value in zip(names, values, strict=True):
                 outputs[name] = convert(value)
         return outputs
+
+    def prepare_outputs(self, variable_names):
+        """Resolve named output metadata before instantiating the FMU."""
+        for name in variable_names:
+            variable, suffix, convert = self._variable_access(name)
+            self._output_access[name] = (variable.valueReference, suffix, convert)
 
     def close(self):
         """Release the instance and remove its extraction directory."""

@@ -1,0 +1,101 @@
+# Shared CSV, tracking and telemetry acquisition period [s].
+sample_period: 0.02
+
+# Comment out a signal to omit its CSV column.
+# Simulation time is always recorded.
+signals:
+
+  # Timestamp
+  sim_time: "t [s]"
+
+  # Vehicle velocities
+  longitudinal_velocity: "vx [m/s]"
+  lateral_velocity: "vy [m/s]"
+  yaw_rate: "r [rad/s]"
+
+  # Vehicle accelerations
+  longitudinal_acceleration: "ax [m/s²]"
+  lateral_acceleration: "ay [m/s²]"
+
+  # Powertrain
+  engine_speed: "rpm [rad/s]"
+  current_gear: "gear [1]"
+
+  # Wheel angular velocities
+  # wheel_angular_velocities.1: "omega_fl [rad/s]"
+  # wheel_angular_velocities.2: "omega_fr [rad/s]"
+  # wheel_angular_velocities.3: "omega_rl [rad/s]"
+  # wheel_angular_velocities.4: "omega_rr [rad/s]"
+
+  # Global position and orientation
+  position_x: "x [m]"
+  position_y: "y [m]"
+  yaw: "psi [rad]"
+
+  # Additional vehicle reference points
+  # chassis_x: "x_chassis [m]"
+  # chassis_y: "y_chassis [m]"
+  # rear_axle_x: "x_ra [m]"
+  # rear_axle_y: "y_ra [m]"
+
+  # Commands held by the FMU
+  applied_command.throttle: "throttle [1]"
+  applied_command.brake: "brake [1]"
+  applied_command.steering: "delta_sw [rad]"
+
+  # Path tracking
+  tracking_s: "s [m]"
+  lateral_error: "ey [m]"
+  heading_error: "epsi [rad]"
+
+  # FMU diagnostics
+  # Step time measures the last completed step.
+  tat_ms: "tat [ms]"
+  # CPUtime: "cpu [s]"
+  # EventCounter: "events [1]"
+
+
+# Additional FMU signals.
+# Map exact FMU variable names to CSV aliases.
+# Comment out entries to disable their acquisition.
+additional_signals:
+
+  # Longitudinal tire forces
+  # controlBus.wheel_1.tyreForces.fx: "Fx_fl [N]"
+  # controlBus.wheel_2.tyreForces.fx: "Fx_fr [N]"
+  # controlBus.wheel_3.tyreForces.fx: "Fx_rl [N]"
+  # controlBus.wheel_4.tyreForces.fx: "Fx_rr [N]"
+
+  # Lateral tire forces
+  # controlBus.wheel_1.tyreForces.fy: "Fy_fl [N]"
+  # controlBus.wheel_2.tyreForces.fy: "Fy_fr [N]"
+  # controlBus.wheel_3.tyreForces.fy: "Fy_rl [N]"
+  # controlBus.wheel_4.tyreForces.fy: "Fy_rr [N]"
+
+  # Vertical tire forces
+  controlBus.wheel_1.tyreForces.fz: "Fz_fl [N]"
+  controlBus.wheel_2.tyreForces.fz: "Fz_fr [N]"
+  controlBus.wheel_3.tyreForces.fz: "Fz_rl [N]"
+  controlBus.wheel_4.tyreForces.fz: "Fz_rr [N]"
+
+  # Tire slip angles
+  controlBus.wheel_1.tyreForces.alpha: "alpha_fl [rad]"
+  controlBus.wheel_2.tyreForces.alpha: "alpha_fr [rad]"
+  controlBus.wheel_3.tyreForces.alpha: "alpha_rl [rad]"
+  controlBus.wheel_4.tyreForces.alpha: "alpha_rr [rad]"
+
+  # Tire slip ratios
+  controlBus.wheel_1.tyreForces.kappa: "kappa_fl [1]"
+  controlBus.wheel_2.tyreForces.kappa: "kappa_fr [1]"
+  controlBus.wheel_3.tyreForces.kappa: "kappa_rl [1]"
+  controlBus.wheel_4.tyreForces.kappa: "kappa_rr [1]"
+
+  # Ride heights
+  # vehicle.controlBus.chassisBus.rideHeight_1: "rh_fl [m]"
+  # vehicle.controlBus.chassisBus.rideHeight_2: "rh_fr [m]"
+  # vehicle.controlBus.chassisBus.rideHeight_3: "rh_rl [m]"
+  # vehicle.controlBus.chassisBus.rideHeight_4: "rh_rr [m]"
+
+  # Front wheel steering angles
+  vehicle.frontAxle.leftLinkage.summary.phihub[3]: "delta_fl [rad]"
+  vehicle.frontAxle.rightLinkage.summary.phihub[3]: "delta_fr [rad]"

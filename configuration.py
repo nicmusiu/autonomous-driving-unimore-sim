@@ -1,9 +1,10 @@
-"""Shared JSON settings. This module has no runtime transport or FMU dependencies."""
+"""Shared YAML settings. This module has no runtime transport or FMU dependencies."""
 
-import json
 from dataclasses import dataclass, fields, replace
 from math import isclose, isfinite
 from pathlib import Path
+
+from yaml_config import read_yaml
 
 
 def _number(name, value, *, minimum=None, maximum=None, positive=False):
@@ -50,8 +51,9 @@ class SimulationConfig:
     fmu_path: Path = Path(__file__).with_name("SportsCarUnimore.fmu")
     duration: float = 10.0
     fmu_step: float = 0.001
-    real_time: bool = False
+    real_time: bool = True
     csv: Path = Path("simulation_results.csv")
+    logging_file: Path | None = None
 
     def __post_init__(self):
         _number("simulation.duration", self.duration, positive=True)
@@ -120,12 +122,10 @@ class ControllerConfig:
 @dataclass(frozen=True)
 class TelemetryConfig:
     enabled: bool = False
-    period: float = 0.020
     endpoint: str = "tcp://127.0.0.1:5556"
 
     def __post_init__(self):
         _boolean("telemetry.enabled", self.enabled)
-        _number("telemetry.period", self.period, positive=True)
         _endpoint("telemetry.endpoint", self.endpoint)
 
 
@@ -167,17 +167,15 @@ class Configuration:
     scenario: ScenarioConfig | None = None
     model: ModelConfig | None = None
 
-    def validate_timing(self, *, include_telemetry=True):
+    def validate_timing(self):
         step = self.simulation.fmu_step
         step_count(self.simulation.duration, step, "simulation.duration")
         step_count(self.controller.period, step, "controller.period")
-        if include_telemetry:
-            step_count(self.telemetry.period, step, "telemetry.period")
 
 
 def _object(value, name, schema):
     if not isinstance(value, dict):
-        raise ValueError(f"{name} must be a JSON object")
+        raise ValueError(f"{name} must be a YAML mapping")
     unknown = value.keys() - {field.name for field in fields(schema)}
     if unknown:
         raise ValueError(f"Unknown field {name}.{min(unknown)}")
@@ -195,10 +193,10 @@ def load_config(path=None, *, validate_timing=True):
         return Configuration()
     path = Path(path)
     try:
-        root = _object(json.loads(path.read_text(encoding="utf-8")), "config", Configuration)
+        root = _object(read_yaml(path), "config", Configuration)
         base = path.resolve().parent
         simulation = _object(root.get("simulation", {}), "simulation", SimulationConfig)
-        for name in ("fmu_path", "csv"):
+        for name in ("fmu_path", "csv", "logging_file"):
             if name in simulation:
                 simulation[name] = _resolve_path(base, f"simulation.{name}", simulation[name])
         controller = _object(root.get("controller", {}), "controller", ControllerConfig)

@@ -1,7 +1,8 @@
-import json
 from dataclasses import fields
 from math import isclose, isfinite
 from pathlib import Path
+
+from yaml_config import read_yaml
 
 from .model import (
     MassProperties, ModelData, ReferencePoints, SteeringParameters, TireParameters, VehicleGeometry,
@@ -13,7 +14,7 @@ _GEOMETRY_TOLERANCE_M = 0.001
 
 def _object(value, schema, label):
     if not isinstance(value, dict):
-        raise ValueError(f"{label} must be a JSON object")
+        raise ValueError(f"{label} must be a YAML mapping")
     expected = {field.name for field in fields(schema)}
     missing = expected - value.keys()
     if missing:
@@ -67,10 +68,10 @@ def _validate_geometry(geometry, points):
 
 
 def load_model(path) -> ModelData:
-    """Load a vehicle model JSON file without changing the supplied parameters."""
+    """Load a vehicle model YAML file without changing the supplied parameters."""
     path = Path(path)
     try:
-        data = _object(json.loads(path.read_text(encoding="utf-8")), ModelData, "model")
+        data = _object(read_yaml(path), ModelData, "model")
         name = data["name"]
         if not isinstance(name, str) or not name.strip():
             raise ValueError("model.name must be a nonempty string")

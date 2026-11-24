@@ -68,7 +68,7 @@ class DynamicsTests(TestCase):
             fmu, controller,
             dt_fmu=0.001, dt_controller=0.002, state_variables=state_variables,
             output_names=(state_variables["longitudinal_velocity"],),
-            dt_telemetry=0.001, telemetry_callback=callback,
+            dt_sample=0.001, sample_callback=lambda state, outputs, tat: callback(state),
         )
 
     def test_yaw_extraction_pose_and_held_commands(self):
@@ -105,7 +105,9 @@ class DynamicsTests(TestCase):
                 for field, (name, _) in SIGNALS.items():
                     self.assertEqual(getattr(state, field), values[name])
                 self.assertEqual(state.yaw, expected)
-                self.assertNotIn(state_variables["longitudinal_velocity"], fmu.get_outputs.call_args_list[2].args[0])
+                self.assertEqual(fmu.get_outputs.call_count, 4)
+                for query in fmu.get_outputs.call_args_list:
+                    self.assertEqual(query.args[0].count(state_variables["longitudinal_velocity"]), 1)
 
     def test_missing_signal_surfaces_error_and_closes_fmu(self):
         fmu = Mock()

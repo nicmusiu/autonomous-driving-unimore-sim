@@ -23,7 +23,7 @@ class VehicleItem(QGraphicsItem):
         # The drawing locates axle centers at x=100/380 and wheels at y=44/164.
         # Without a model, use nominal dimensions for the illustrative car.
         sx = (geometry.wheelbase if geometry else 2.6) / 280
-        sy = ((geometry.front_track + geometry.rear_track) / 2 if geometry else 1.5) / 120
+        sy = ((geometry.front_track + geometry.rear_track) / 2 if geometry else 1.5) / 150
         self._drawing = QTransform()
         self._drawing.translate((front[0] - com[0]) - 380 * sx, (front[1] - com[1]) + 104 * sy)
         self._drawing.scale(sx, -sy)

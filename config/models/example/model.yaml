@@ -1,0 +1,45 @@
+# Vehicle model name.
+name: Fictional Example Vehicle
+
+# Nominal wheelbase and track widths, plus longitudinal CoM distances [m].
+geometry:
+  wheelbase: 3.2
+  lf: 1.4
+  lr: 1.8
+  front_track: 1.8
+  rear_track: 1.75
+
+# Masses [kg] and yaw inertia about the total CoM [kg·m²].
+mass_properties:
+  mass: 1850
+  chassis_mass: 1400
+  Izz: 2100
+
+# Chassis-local XYZ [m]. Axes point forward, left and up.
+reference_points:
+  chassis_origin:
+  - 0
+  - 0
+  - 0
+  center_of_mass:
+  - -1.4
+  - 0.05
+  - 0.2
+  front_axle:
+  - 0
+  - 0
+  - 0
+  rear_axle:
+  - -3.2
+  - 0
+  - 0
+
+# Steering-wheel to road-wheel ratio [1] and configured command limits [rad].
+steering:
+  ratio: 18
+  command_min: -0.8
+  command_max: 0.9
+
+# Unloaded tire radius [m].
+tires:
+  unloaded_radius: 0.35

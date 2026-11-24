@@ -205,8 +205,8 @@ class CommunicationTests(TestCase):
         with TelemetryPublisher("tcp://127.0.0.1:*", high_water_mark=1) as publisher:
             engine, fmu = self.make_engine(
                 controller,
-                telemetry_callback=publisher.publish,
-                dt_telemetry=0.001,
+                sample_callback=lambda state, outputs, tat: publisher.publish(state),
+                dt_sample=0.001,
             )
             engine.run(0.0, 0.100)
             self.assertEqual(fmu.step.call_count, 100)

@@ -9,6 +9,7 @@ from communication.remote_controller import RemoteController
 from communication.telemetry_publisher import TelemetryPublisher
 from configuration import ReferencePose, load_config, override
 from controllers.factory import make_controller
+from simulator.csv_logging import load_logging_config
 from simulator.vehicle_run import run_vehicle
 from scenarios import load_track
 from scenarios.initial_pose import resolve_initial_pose
@@ -17,15 +18,17 @@ from scenarios.projection import TrackProjection
 
 def main():
     parser = argparse.ArgumentParser(description="Run the headless FMU simulation.")
-    parser.add_argument("--config", default="config/simulation.json", help="Path to shared JSON configuration")
+    parser.add_argument("--config", default="config/simulation.yaml", help="Path to shared YAML configuration")
     parser.add_argument("--endpoint")
     parser.add_argument("--connection-timeout-ms", type=int)
     parser.add_argument("--response-timeout-ms", type=int)
     parser.add_argument("--csv", type=Path)
-    parser.add_argument("--real-time", action=argparse.BooleanOptionalAction, help="Pace FMU steps against wall-clock time")
+    parser.add_argument(
+        "--real-time", action=argparse.BooleanOptionalAction,
+        help="Override simulation.real_time (defaults to enabled). Use --no-real-time to run unpaced.",
+    )
     parser.add_argument("--telemetry", action=argparse.BooleanOptionalAction, help="Enable or disable telemetry")
     parser.add_argument("--telemetry-endpoint", help="TCP address to bind for telemetry publishing")
-    parser.add_argument("--telemetry-period", type=float, help="Publication period in simulation seconds")
     args = parser.parse_args()
 
     try:
@@ -38,12 +41,9 @@ def main():
         enabled = args.telemetry
         if enabled is None and args.telemetry_endpoint is not None:
             enabled = True
-        telemetry = override(
-            config.telemetry, enabled=enabled, endpoint=args.telemetry_endpoint, period=args.telemetry_period,
-        )
-        override(config, simulation=simulation, controller=settings, telemetry=telemetry).validate_timing(
-            include_telemetry=telemetry.enabled or config.scenario is not None,
-        )
+        telemetry = override(config.telemetry, enabled=enabled, endpoint=args.telemetry_endpoint)
+        override(config, simulation=simulation, controller=settings).validate_timing()
+        logging = load_logging_config(simulation.logging_file, simulation.fmu_step)
         pose = config.initial_pose
         track = (
             load_track(config.scenario.track_file, yaw_unit=config.scenario.yaw_unit)
@@ -70,7 +70,7 @@ def main():
             run_vehicle(
                 controller, simulation.csv,
                 telemetry_callback=publisher.publish if publisher is not None else None,
-                dt_telemetry=telemetry.period if publisher is not None or tracking_projection is not None else None,
+                logging=logging,
                 tracking_projection=tracking_projection,
                 real_time=simulation.real_time, archive=simulation.fmu_path, duration=simulation.duration,
                 fmu_step=simulation.fmu_step, controller_period=settings.period, initial_pose=initial_pose,

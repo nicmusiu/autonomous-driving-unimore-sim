@@ -9,6 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import numpy as np
+import yaml
 
 import run_simulator
 from communication.controller_server import ControllerServer
@@ -107,15 +108,15 @@ class PurePursuitTests(TestCase):
     def test_local_startup_reuses_reference_track(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)
-            (folder / "model.json").write_text(json.dumps(asdict(MODEL)), encoding="utf-8")
+            (folder / "model.yaml").write_text(yaml.safe_dump(asdict(MODEL)), encoding="utf-8")
             (folder / "track.json").write_text(json.dumps({
                 "X": [0, 5], "Y": [0, 0], "Yaw": [0, 0],
                 "Xl": [0, 5], "Yl": [1, 1], "Xr": [0, 5], "Yr": [-1, -1],
             }), encoding="utf-8")
-            config = folder / "config.json"
-            config.write_text(json.dumps({
+            config = folder / "config.yaml"
+            config.write_text(yaml.safe_dump({
                 "controller": {"mode": "local"},
-                "model": {"model_file": "model.json"},
+                "model": {"model_file": "model.yaml"},
                 "scenario": {"track_file": "track.json"},
                 "initial_pose": {"reference_index": 0},
             }), encoding="utf-8")

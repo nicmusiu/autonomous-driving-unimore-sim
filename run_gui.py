@@ -12,7 +12,7 @@ from visualization.telemetry_buffer import TelemetryBuffer
 
 def main():
     parser = argparse.ArgumentParser(description="Monitor vehicle telemetry in a desktop dashboard.")
-    parser.add_argument("--config", help="Path to shared JSON configuration")
+    parser.add_argument("--config", help="Path to shared YAML configuration")
     parser.add_argument("--endpoint", help="Telemetry TCP endpoint")
     parser.add_argument("--history-size", type=int, help="Maximum samples retained for plots")
     parser.add_argument("--stale-after", type=float, help="Seconds without a sample before marking it stale")
