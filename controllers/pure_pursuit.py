@@ -5,23 +5,18 @@ import numpy as np
 from models import ModelData
 from scenarios import TrackData
 
-from .commands import BaseController, VehicleCommand
-from .longitudinal import ProportionalSpeedController
 
-
-class PurePursuitController(BaseController):
+class PurePursuitController:
     """Fixed-lookahead lateral control about the measured rear axle midpoint."""
 
     def __init__(
         self, model: ModelData, track: TrackData, *, lookahead_distance: float,
-        speed_controller: ProportionalSpeedController,
     ):
         if (
             type(lookahead_distance) not in (float, int) or not isfinite(lookahead_distance)
             or lookahead_distance <= 0
         ):
             raise ValueError("Pure Pursuit lookahead_distance must be finite and positive")
-        self._speed_controller = speed_controller
         self._lookahead_squared = float(lookahead_distance) * float(lookahead_distance)
         if not isfinite(self._lookahead_squared) or not self._lookahead_squared:
             raise ValueError("Pure Pursuit lookahead_distance is outside the usable numeric range")
@@ -73,7 +68,7 @@ class PurePursuitController(BaseController):
             previous = point
         return None if self._closed else fallback
 
-    def compute(self, sim_time, vehicle_state=None) -> VehicleCommand:
+    def compute(self, sim_time: float, vehicle_state=None) -> float | None:
         if vehicle_state is None:
             raise ValueError("Pure Pursuit requires vehicle state with rear axle position and yaw")
         x, y, yaw = vehicle_state.rear_axle_x, vehicle_state.rear_axle_y, vehicle_state.yaw
@@ -82,10 +77,8 @@ class PurePursuitController(BaseController):
         forward = np.array([cos(yaw), sin(yaw)])
         target = self._target(self._points - (x, y), forward)
         if target is None or target @ target <= 1e-18:
-            return VehicleCommand(0.0, 0.0, 0.0)
+            return None
         lateral = forward[0] * target[1] - forward[1] * target[0]
         curvature = 2 * lateral / (target @ target)
         steering = self._steering.ratio * atan(self._wheelbase * curvature)
-        steering = min(max(steering, self._steering.command_min), self._steering.command_max)
-        throttle, brake = self._speed_controller.compute(vehicle_state.vx)
-        return VehicleCommand(throttle, brake, steering)
+        return min(max(steering, self._steering.command_min), self._steering.command_max)

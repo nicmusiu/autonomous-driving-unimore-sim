@@ -33,12 +33,11 @@ class LongitudinalControlTests(TestCase):
             path = Path(folder) / "test.yaml"
 
             def parse(settings):
-                path.write_text(yaml.safe_dump({"controller": {"pure_pursuit": settings}}), encoding="utf-8")
-                return load_config(path).controller.pure_pursuit
+                path.write_text(yaml.safe_dump({"controller": {"longitudinal": settings}}), encoding="utf-8")
+                return load_config(path).controller.longitudinal
 
-            self.assertEqual(parse({}).speed_control, ProportionalSpeedConfig(5, 0.2, 0.1))
-            with self.assertRaisesRegex(ValueError, "speed_control"):
-                parse({"speed_control": None})
-            self.assertEqual(parse({"speed_control": {}}).speed_control, ProportionalSpeedConfig(5, 0.2, 0.1))
-            with self.assertRaisesRegex(ValueError, "speed_control.kp_brake"):
-                parse({"speed_control": {"kp_brake": -1}})
+            self.assertEqual(parse({}), ProportionalSpeedConfig(5, 0.2, 0.1))
+            self.assertEqual(parse({"type": "proportional", "target_speed": 7}),
+                             ProportionalSpeedConfig(7, 0.2, 0.1))
+            with self.assertRaisesRegex(ValueError, "longitudinal.kp_brake"):
+                parse({"kp_brake": -1})

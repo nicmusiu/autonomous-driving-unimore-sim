@@ -26,8 +26,9 @@ Edit [config/simulation.yaml](config/simulation.yaml) to select a run. Relative 
 | `initial_pose` | Omit or use `null` for FMU defaults. Use `x`, `y` in meters and `yaw` in radians for an explicit pose. Use `reference_index` for a zero-based track point with yaw. |
 | `scenario` | `track_file` and optional `yaw_unit` (`rad` or `deg`) |
 | `model` | `model_file` with static vehicle parameters |
-| `controller` | `mode` (`local` or `remote`), `period` in seconds, `endpoint`, `connection_timeout_ms`, `response_timeout_ms`, and `pure_pursuit` |
-| `controller.pure_pursuit` | `lookahead_distance` in meters and `speed_control` containing `target_speed` in m/s, `kp_throttle` and `kp_brake` |
+| `controller` | `mode` (`local` or `remote`), `period` in seconds, `endpoint`, `connection_timeout_ms`, `response_timeout_ms`, and separate `lateral` and `longitudinal` settings |
+| `controller.lateral` | `type: pure_pursuit` and `lookahead_distance` in meters |
+| `controller.longitudinal` | `type: proportional`, `target_speed` in m/s, `kp_throttle` and `kp_brake` |
 | `telemetry` | `enabled`, `endpoint` |
 | `gui` | `refresh_rate` in Hz, `history_size` in received samples |
 
@@ -37,12 +38,17 @@ Edit [config/logging.yaml](config/logging.yaml) to set `sample_period` in second
 
 ## Run
 
-Run each command in its own terminal for remote control with the dashboard. Starting the GUI first gives its subscription time to connect.
+The example configuration runs the controller locally. Run the GUI and simulator in separate terminals. Starting the GUI first gives its subscription time to connect.
+
+```sh
+python run_gui.py --config config/simulation.yaml
+python run_simulator.py --config config/simulation.yaml
+```
+
+For remote control, set `controller.mode: remote` in the YAML and start the controller server before launching the simulator:
 
 ```sh
 python run_controller.py --config config/simulation.yaml
-python run_gui.py --config config/simulation.yaml
-python run_simulator.py --config config/simulation.yaml
 ```
 
 With a configured track, the dashboard opens in Track Overview. Follow Vehicle keeps global orientation while centering on the car. Ego-centric rotates the track around the vehicle so the nose points up. Both follow modes preserve zoom. Reset View restores the full track. The dashboard shows telemetry freshness and works with both controller modes.
@@ -51,7 +57,7 @@ With a configured track, the simulator measures signed lateral and heading error
 
 The simulator runs in real time by default, with or without the dashboard. Set `simulation.real_time: false` in YAML for unpaced runs by default. Explicit `--no-real-time` and `--real-time` CLI flags override the YAML.
 
-For remote headless operation, start the controller and then run:
+For headless operation, run the simulator with telemetry disabled. In remote mode, start the controller server first.
 
 ```sh
 python run_simulator.py --config config/simulation.yaml --no-telemetry
@@ -63,7 +69,7 @@ To run headless as fast as the FMU and controller allow:
 python run_simulator.py --config config/simulation.yaml --no-telemetry --no-real-time
 ```
 
-For local operation, set `controller.mode` to `local` in the YAML and run the same simulator command without a controller process. Use `--telemetry` if you want to connect the dashboard to a local run. Use `--csv results/run.csv` to choose an output path after creating the ignored `results/` directory.
+Use `--telemetry` to enable dashboard updates if publishing is disabled in YAML. Use `--csv results/run.csv` to choose an output path after creating the ignored `results/` directory. See [controller extension guidance](docs/architecture.md#extending-controllers) for adding lateral or longitudinal implementations.
 
 ## Plot CSV logs
 

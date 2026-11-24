@@ -3,9 +3,15 @@
 - `configuration.py` parses the shared YAML and resolves asset paths. The controller loads the model and track at startup. The simulator loads the track for reference initialization and shares that instance with the local controller if needed. The GUI loads track geometry once for display.
 - `simulator/vehicle_run.py` owns vehicle-specific FMI variable mappings, CSV output and run timing summaries. `simulator/fmu_wrapper.py` owns FMI 2.0 Co-Simulation initialization, typed batched access, stepping and resource cleanup.
 - `simulator/simulation_engine.py` schedules controller updates and acquisition using integer communication step counts. It reads feedback and computes commands at controller boundaries before the next FMU step. It holds each command until the next update. The simulator launcher enables pacing by default. Pacing sleeps to absolute wall-clock deadlines and runs immediately after overruns. Use `--no-real-time` for unpaced execution.
-- `controllers/pure_pursuit.py` computes steering from the rear axle position, chassis yaw and forward track geometry. `controllers/longitudinal.py` computes mutually exclusive throttle and brake from chassis longitudinal speed. Both outputs are combined into a `VehicleCommand`.
+- `controllers/pure_pursuit.py` computes steering from the rear axle position, chassis yaw and forward track geometry. `controllers/longitudinal.py` computes mutually exclusive throttle and brake from chassis longitudinal speed. `CombinedController` in `controllers/factory.py` assembles the full `VehicleCommand`.
 - A local controller runs in process. A remote controller implements the same interface using synchronous JSON REQ/REP with timeouts. Telemetry is a separate best-effort JSON PUB/SUB stream. Missing telemetry is normal and cannot delay the simulation.
 - `visualization/` renders telemetry and static track geometry. It displays speed, RPM, gear, body dynamics and driver inputs with bounded CoM trajectory history. Track Overview, Follow Vehicle, Ego-centric and Reset View affect only the camera. Ego-centric uses one rigid transform on the existing plot items, with right and forward distances relative to the vehicle.
+
+## Extending controllers
+
+A lateral controller implements `compute(sim_time, vehicle_state)` and returns a steering-wheel angle in radians or `None` if no valid target exists. A longitudinal controller implements `compute(vx)`, where `vx` is in m/s, and returns normalized `(throttle, brake)`. The combined controller emits a zero command when lateral returns `None`. A valid zero-angle result still uses longitudinal control.
+
+To add an implementation, give it a YAML type under `controller.lateral` or `controller.longitudinal`, add its settings and validation in `configuration.py`, and add a construction branch for that type in `make_controller()`. The same factory serves both local and remote execution. A future integrated controller can implement `BaseController.compute(sim_time, vehicle_state)` and return the full `VehicleCommand` directly from a factory branch.
 
 ## Asset formats
 

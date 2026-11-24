@@ -20,12 +20,14 @@ model:
 # Execution mode and control tuning. Lookahead is in m and target speed in m/s.
 controller:
   mode: remote
-  pure_pursuit:
+  lateral:
+    type: pure_pursuit
     lookahead_distance: 8.0
-    speed_control:
-      target_speed: 30.0
-      kp_throttle: 0.2
-      kp_brake: 0.1
+  longitudinal:
+    type: proportional
+    target_speed: 30.0
+    kp_throttle: 0.2
+    kp_brake: 0.1
 
 # Enable the optional ZeroMQ telemetry publisher.
 telemetry:

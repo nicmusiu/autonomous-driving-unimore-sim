@@ -6,7 +6,7 @@ from queue import Queue
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import yaml
@@ -16,7 +16,7 @@ from communication.controller_server import ControllerServer
 from communication.remote_controller import RemoteController
 from configuration import ControllerConfig, ScenarioConfig, load_config
 from controllers import VehicleCommand
-from controllers.factory import make_controller
+from controllers.factory import CombinedController, make_controller
 from controllers.longitudinal import ProportionalSpeedController
 from controllers.pure_pursuit import PurePursuitController
 from models import ModelData
@@ -43,54 +43,56 @@ def state(x=0, y=0, yaw=0):
 
 class PurePursuitTests(TestCase):
     def controller(self, points, model=MODEL, lookahead=4):
-        return PurePursuitController(
-            model, track_data(points), lookahead_distance=lookahead,
-            speed_controller=ProportionalSpeedController(2.5, 0.1, 0.1),
-        )
+        return PurePursuitController(model, track_data(points), lookahead_distance=lookahead)
 
     def test_straight_uses_rear_axle_and_chassis_heading(self):
         controller = self.controller([(100, 10), (100, 20)])
         pose = replace(state(100, 10, pi / 2), position_x=110, position_y=50)
-        command = controller.compute(0, pose)
-        self.assertAlmostEqual(command.steering, 0)
-        self.assertEqual((command.throttle, command.brake), (0.1, 0.0))
+        self.assertAlmostEqual(controller.compute(0, pose), 0)
 
     def test_proportional_pedals_leave_lateral_control_independent(self):
         points = [(0, 0), (10, 10)]
-        controller = PurePursuitController(
-            MODEL, track_data(points), lookahead_distance=4,
-            speed_controller=ProportionalSpeedController(5, 0.2, 0.1),
-        )
-        original = self.controller(points).compute(0, state())
+        lateral = self.controller(points)
+        controller = CombinedController(lateral, ProportionalSpeedController(5, 0.2, 0.1))
+        original = lateral.compute(0, state())
         for speed, pedals in ((3, (0.4, 0.0)), (5, (0.0, 0.0)), (7, (0.0, 0.2))):
             command = controller.compute(0, replace(state(), longitudinal_velocity=speed))
             self.assertEqual((command.throttle, command.brake), pedals)
-            self.assertEqual(command.steering, original.steering)
+            self.assertEqual(command.steering, original)
 
     def test_turn_sign_circle_intersection_and_saturation(self):
         for side in (-1, 1):
             with self.subTest(side=side):
                 points = [(0, 0), (10, side * 10)]
-                steering = self.controller(points).compute(0, state()).steering
+                steering = self.controller(points).compute(0, state())
                 self.assertAlmostEqual(steering, side * 2 * atan(3 * sqrt(2) / 4))
                 limited = replace(MODEL, steering=SteeringParameters(2, -0.4, 0.6))
-                self.assertEqual(self.controller(points, limited).compute(0, state()).steering,
+                self.assertEqual(self.controller(points, limited).compute(0, state()),
                                  -0.4 if side < 0 else 0.6)
 
     def test_closed_track_wraps_past_duplicate_endpoint(self):
         points = [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)]
         pose = state(0, 9, -pi / 2)
-        command = self.controller(points).compute(0, pose)
-        self.assertEqual(command.throttle, 0.1)
-        self.assertAlmostEqual(command.steering, 0)
-        self.assertEqual(self.controller(points[:-1]).compute(0, pose), VehicleCommand(0, 0, 0))
-        self.assertEqual(self.controller([points[0], *points]).compute(0, pose), command)
+        steering = self.controller(points).compute(0, pose)
+        self.assertAlmostEqual(steering, 0)
+        self.assertIsNone(self.controller(points[:-1]).compute(0, pose))
+        self.assertEqual(self.controller([points[0], *points]).compute(0, pose), steering)
 
     def test_short_open_track_and_degenerate_target(self):
         controller = self.controller([(0, 0), (0, 0), (1, 0)])
-        self.assertEqual(controller.compute(0, state()), VehicleCommand(0.1, 0, 0))
+        self.assertEqual(controller.compute(0, state()), 0)
+        self.assertIsNone(controller.compute(0, state(1, 0)))
+        self.assertIsNone(controller.compute(0, state(0, 0, pi)))
+
+    def test_combined_controller_distinguishes_zero_steering_from_no_target(self):
+        lateral = self.controller([(0, 0), (1, 0)])
+        longitudinal = Mock(spec=ProportionalSpeedController)
+        longitudinal.compute.return_value = (0.4, 0)
+        controller = CombinedController(lateral, longitudinal)
         self.assertEqual(controller.compute(0, state(1, 0)), VehicleCommand(0, 0, 0))
-        self.assertEqual(controller.compute(0, state(0, 0, pi)), VehicleCommand(0, 0, 0))
+        longitudinal.compute.assert_not_called()
+        self.assertEqual(controller.compute(0, state()), VehicleCommand(0.4, 0, 0))
+        longitudinal.compute.assert_called_once_with(1.5)
 
     def test_invalid_configuration_and_state(self):
         for value in (0, -1, float("nan"), float("inf")):
@@ -129,12 +131,13 @@ class PurePursuitTests(TestCase):
                 run_simulator.main()
             startup_loader.assert_called_once()
             factory_loader.assert_not_called()
-            self.assertIsInstance(benchmark.call_args.args[0], PurePursuitController)
-            self.assertEqual(load_config(config).controller.pure_pursuit.lookahead_distance, 8)
+            self.assertIsInstance(benchmark.call_args.args[0], CombinedController)
+            self.assertEqual(load_config(config).controller.lateral.lookahead_distance, 8)
 
     def test_local_and_remote_commands_match(self):
         points = [(0, 0), (10, 10)]
-        local, hosted = self.controller(points), self.controller(points)
+        local = CombinedController(self.controller(points), ProportionalSpeedController(2.5, 0.1, 0.1))
+        hosted = CombinedController(self.controller(points), ProportionalSpeedController(2.5, 0.1, 0.1))
         ready, finished = Queue(), Event()
 
         def serve():

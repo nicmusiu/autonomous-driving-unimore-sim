@@ -69,6 +69,8 @@ class ConfigurationTests(TestCase):
             ({"controller": {"endpoint": "tcp://localhost"}}, "controller.endpoint"),
             ({"controller": {"period": 0.0015}}, "controller.period"),
             ({"controller": {"type": "sine"}}, "controller.type"),
+            ({"controller": {"lateral": {"type": "unknown"}}}, "controller.lateral.type"),
+            ({"controller": {"longitudinal": {"type": "unknown"}}}, "controller.longitudinal.type"),
             ({"simulation": {"logging_file": []}}, "simulation.logging_file"),
             ({"gui": {"refresh_rate": float("inf")}}, "gui.refresh_rate"),
             ({"gui": {"history_size": True}}, "gui.history_size"),
