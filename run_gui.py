@@ -5,6 +5,7 @@ from zmq import ZMQError
 
 from communication.telemetry_subscriber import TelemetrySubscriber
 from configuration import load_config, override
+from models import load_model
 from scenarios import load_track
 from visualization.telemetry_buffer import TelemetryBuffer
 
@@ -22,7 +23,11 @@ def main():
         gui = override(config.gui, history_size=args.history_size, stale_after=args.stale_after)
         telemetry = override(config.telemetry, endpoint=args.endpoint)
         history = TelemetryBuffer(gui.history_size, gui.stale_after)
-        track = load_track(config.scenario.track_file) if config.scenario is not None else None
+        track = (
+            load_track(config.scenario.track_file, yaw_unit=config.scenario.yaw_unit)
+            if config.scenario is not None else None
+        )
+        model = load_model(config.model.model_file) if config.model is not None else None
         from PySide6.QtWidgets import QApplication
         from visualization.dashboard import TelemetryDashboard
     except ValueError as error:
@@ -35,7 +40,7 @@ def main():
     app = QApplication([])
     try:
         with TelemetrySubscriber(telemetry.endpoint) as subscriber:
-            window = TelemetryDashboard(subscriber, history, refresh_rate=gui.refresh_rate, track=track)
+            window = TelemetryDashboard(subscriber, history, refresh_rate=gui.refresh_rate, track=track, model=model)
             window.show()
             return app.exec()
     except (ValueError, ZMQError) as error:

@@ -1,17 +1,4 @@
-from math import cos, degrees, isfinite, sin, tau
-
-import numpy as np
-
-
-_OUTLINE = np.array([
-    (2.3, 0.0), (1.5, 0.9), (-2.1, 0.9), (-2.1, -0.9), (1.5, -0.9), (2.3, 0.0),
-])
-
-
-def vehicle_outline(x, y, yaw):
-    """Return a forward-pointing outline rotated CCW in global XY coordinates."""
-    c, s = cos(yaw), sin(yaw)
-    return _OUTLINE @ np.array([[c, s], [-s, c]]) + (x, y)
+from math import degrees, isfinite, tau
 
 
 def valid(*values):

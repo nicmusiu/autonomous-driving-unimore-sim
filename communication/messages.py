@@ -21,6 +21,7 @@ _FEEDBACK_FIELDS = (
     "position_x", "position_y", "yaw", "lateral_velocity", "yaw_rate",
     "longitudinal_acceleration", "lateral_acceleration",
     "chassis_x", "chassis_y", "rear_axle_x", "rear_axle_y",
+    "tracking_s", "lateral_error", "heading_error",
 )
 
 
@@ -45,6 +46,9 @@ class TelemetrySample:
     chassis_y: float | None = None
     rear_axle_x: float | None = None
     rear_axle_y: float | None = None
+    tracking_s: float | None = None
+    lateral_error: float | None = None
+    heading_error: float | None = None
 
 
 def _encode(message):

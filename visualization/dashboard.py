@@ -1,8 +1,9 @@
-from math import degrees
+from math import degrees, remainder, tau
 from time import monotonic
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QTransform
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QRadioButton, QVBoxLayout, QWidget,
 )
@@ -10,10 +11,12 @@ from PySide6.QtWidgets import (
 import pyqtgraph as pg
 
 from communication.telemetry_subscriber import TelemetrySubscriber
+from models import ModelData
 from scenarios import TrackData
 from .driver_inputs import DriverInputs
-from .dynamics import acceleration_g, engine_rpm, speed_kmh, valid, vehicle_outline
+from .dynamics import acceleration_g, engine_rpm, speed_kmh, valid
 from .telemetry_buffer import TelemetryBuffer, TelemetryStatus
+from .vehicle_item import VehicleItem
 
 
 class TelemetryDashboard(QWidget):
@@ -26,7 +29,7 @@ class TelemetryDashboard(QWidget):
 
     def __init__(
         self, subscriber: TelemetrySubscriber, history: TelemetryBuffer, *,
-        refresh_rate=30.0, track: TrackData | None = None,
+        refresh_rate=30.0, track: TrackData | None = None, model: ModelData | None = None,
     ):
         super().__init__()
         self._subscriber = subscriber
@@ -34,24 +37,25 @@ class TelemetryDashboard(QWidget):
         self._last_status = None
         self.setObjectName("telemetryDashboard")
         self.setWindowTitle("Vehicle Dynamics Monitor")
-        self.resize(1120, 900)
-        self.setMinimumSize(780, 735)
+        self.resize(1180, 800)
+        self.setMinimumSize(780, 620)
         self.setStyleSheet("""
             QWidget#telemetryDashboard { background: #101723; }
-            QLabel { color: #e9eef7; }
+            QLabel { color: #e9eef7; font-size: 12px; }
             QLabel#dashboardTitle { font-size: 22px; font-weight: 600; }
-            QLabel#sectionTitle { font-size: 16px; font-weight: 600; }
+            QLabel#sectionTitle { font-size: 14px; font-weight: 600; }
             QFrame#metric { background: #1a2434; border-radius: 7px; }
             QLabel#metricName { color: #b3c1d4; }
-            QLabel#metricValue { font-size: 19px; font-weight: 600; }
-            QRadioButton { color: #e9eef7; }
+            QLabel#metricValue { font-size: 17px; font-weight: 600; }
+            QRadioButton { color: #e9eef7; padding: 3px 5px; }
+            QRadioButton:checked { background: #273b51; border-radius: 4px; }
             QPushButton { color: #e9eef7; background: #263246; border-radius: 4px; padding: 4px 8px; }
             QPushButton:hover, QPushButton:focus { background: #3a4a63; }
         """)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 20)
-        layout.setSpacing(12)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
         header = QHBoxLayout()
         title = QLabel("Vehicle Dynamics Monitor")
         title.setObjectName("dashboardTitle")
@@ -64,40 +68,37 @@ class TelemetryDashboard(QWidget):
         overview = QHBoxLayout()
         layout.addLayout(overview, stretch=1)
         position = QVBoxLayout()
-        overview.addLayout(position, stretch=3)
+        overview.addLayout(position, stretch=4)
         position.addWidget(self._section("Vehicle Position"))
+        self._add_camera_controls(position)
         self._pose_plot = pg.PlotWidget(background="#151e2b")
         self._pose_plot.setAspectLocked(True)
         self._pose_plot.invertY(False)
-        if track is None:
-            self._pose_plot.setLabel("bottom", "Global X", units="m")
-            self._pose_plot.setLabel("left", "Global Y", units="m")
-        else:
-            self._pose_plot.setLabel("bottom", "X [m]")
-            self._pose_plot.setLabel("left", "Y [m]")
-            # Keep the viewport size stable when panning changes the tick labels.
-            self._pose_plot.getAxis("left").setWidth(64)
-            self._pose_plot.getAxis("bottom").setHeight(22)
+        # Keep the viewport stable when panning changes tick labels.
+        self._pose_plot.getAxis("left").setWidth(65)
+        self._pose_plot.getAxis("bottom").setHeight(38)
         for axis in ("bottom", "left"):
             self._pose_plot.getAxis(axis).enableAutoSIPrefix(False)
             self._pose_plot.getAxis(axis).setTextPen("#b3c1d4")
         self._pose_plot.showGrid(x=True, y=True, alpha=0.25)
-        self._pose_plot.setMouseEnabled(x=track is not None, y=track is not None)
         self._pose_plot.setMenuEnabled(False)
         self._track_extent = None
+        self._camera_mode = None
+        self._world_transform = QTransform()
+        self._follow_size = None
         self._follow_pending = False
         if track is not None:
-            self._add_track(position, track)
+            self._add_track(track)
         self._trajectory = self._pose_plot.plot(
             pen=pg.mkPen("#63c9f1", width=2), name="Vehicle path" if track is not None else None,
         )
-        self._marker = self._pose_plot.plot(
-            pen=pg.mkPen("#f4b775", width=3), name="Vehicle" if track is not None else None,
-        )
         self._position_dot = self._pose_plot.plot(
             pen=None, symbol="o", symbolSize=5, symbolPen=None, symbolBrush="#f4b775",
+            name="Vehicle CoM" if track is not None else None,
         )
-        self._follow_center = None
+        self._world_items = self._pose_plot.listDataItems()
+        self._marker = VehicleItem(model)
+        self._pose_plot.addItem(self._marker, ignoreBounds=True)
         position.addWidget(self._pose_plot, stretch=1)
         self._pose_value = QLabel("X — m     Y — m     Heading —°")
         position.addWidget(self._pose_value)
@@ -110,7 +111,7 @@ class TelemetryDashboard(QWidget):
 
         layout.addWidget(self._section("Vehicle Dynamics"))
         metrics = QGridLayout()
-        metrics.setSpacing(8)
+        metrics.setSpacing(6)
         layout.addLayout(metrics)
         self._speed_value = self._add_metric(metrics, 0, 0, "Vehicle speed [km/h]")
         self._rpm_value = self._add_metric(metrics, 0, 1, "Engine speed [RPM]")
@@ -121,25 +122,36 @@ class TelemetryDashboard(QWidget):
             for index, name in enumerate(("Lateral velocity [m/s]", "Yaw rate [deg/s]",
                                           "Longitudinal accel. [g]", "Lateral accel. [g]"))
         ]
+        self._lateral_error_value = self._add_metric(metrics, 0, 4, "Lateral Error [m]")
+        self._heading_error_value = self._add_metric(metrics, 1, 4, "Heading Error [deg]")
+        self._lateral_error_value.setText("N/A")
+        self._heading_error_value.setText("N/A")
 
+        self._set_camera("overview" if track is not None else "follow")
         self._update_status()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh)
         self._timer.start(round(1000 / refresh_rate))
 
-    def _add_track(self, layout, track):
+    def _add_camera_controls(self, layout):
         controls = QHBoxLayout()
         self._overview_button = QRadioButton("Track Overview")
         self._follow_button = QRadioButton("Follow Vehicle")
+        self._ego_button = QRadioButton("Ego-centric")
         self._reset_view_button = QPushButton("Reset View")
-        self._overview_button.clicked.connect(self._reset_track_view)
-        self._follow_button.toggled.connect(self._start_follow)
+        for button in (self._overview_button, self._follow_button, self._ego_button):
+            button.clicked.connect(self._camera_clicked)
         self._reset_view_button.clicked.connect(self._reset_track_view)
-        for control in (self._overview_button, self._follow_button, self._reset_view_button):
+        for control in (self._overview_button, self._follow_button, self._ego_button, self._reset_view_button):
             controls.addWidget(control)
         controls.addStretch()
         layout.addLayout(controls)
 
+    def _camera_clicked(self):
+        modes = {self._overview_button: "overview", self._follow_button: "follow", self._ego_button: "ego"}
+        self._set_camera(modes[self.sender()])
+
+    def _add_track(self, track):
         self._pose_plot.addLegend(colCount=2, labelTextSize="8pt", brush="#151e2b")
         boundary_pen = pg.mkPen("#bbc4d1", width=1.5)
         self._pose_plot.plot(track.x_left, track.y_left, name="Left boundary", pen=boundary_pen)
@@ -161,28 +173,61 @@ class TelemetryDashboard(QWidget):
         self._track_extent = QRectF(
             x_min - margin, y_min - margin, x_max - x_min + 2 * margin, y_max - y_min + 2 * margin,
         )
-        self._reset_track_view()
-
     def _reset_track_view(self):
-        self._overview_button.setChecked(True)
-        self._pose_plot.setRange(rect=self._track_extent, padding=0)
+        self._set_camera("overview")
 
-    def _start_follow(self, checked):
-        self._follow_pending = checked
-        sample = self._history.latest
-        if checked and sample is not None and valid(sample.position_x, sample.position_y):
-            self._center_track_view(sample.position_x, sample.position_y)
+    def _set_camera(self, mode):
+        view = self._pose_plot.getViewBox()
+        if self._camera_mode in ("follow", "ego") and not view.state["autoRange"][0]:
+            self._follow_size = view.viewRect().width()
+        self._camera_mode = mode
+        self._follow_pending = mode != "overview"
+        {"overview": self._overview_button, "follow": self._follow_button,
+         "ego": self._ego_button}[mode].setChecked(True)
+        self._pose_plot.setLabel("bottom", "Right [m]" if mode == "ego" else "Global X [m]")
+        self._pose_plot.setLabel("left", "Forward [m]" if mode == "ego" else "Global Y [m]")
+        self._set_world_transform(QTransform())
+        self._update_camera(self._history.latest)
+        if mode == "overview":
+            if self._track_extent is not None:
+                self._pose_plot.setRange(rect=self._track_extent, padding=0)
+            else:
+                view.autoRange()
 
-    def _center_track_view(self, x, y):
+    def _set_world_transform(self, transform):
+        if transform != self._world_transform:
+            for item in self._world_items:
+                item.setTransform(transform)
+            self._world_transform = transform
+
+    def _update_camera(self, sample):
+        if sample is None or not valid(sample.position_x, sample.position_y):
+            self._marker.hide()
+            return
+        x, y, yaw = sample.position_x, sample.position_y, sample.yaw
+        if self._camera_mode == "ego" and valid(yaw):
+            transform = QTransform()
+            transform.rotate(90 - degrees(remainder(yaw, tau)))
+            transform.translate(-x, -y)
+            self._set_world_transform(transform)
+        if self._camera_mode != "overview" and (self._camera_mode != "ego" or valid(yaw)):
+            self._center_track_view(self._world_transform.map(QPointF(x, y)))
+        if valid(yaw):
+            self._marker.place(x, y, yaw, self._world_transform)
+        else:
+            self._marker.hide()
+
+    def _center_track_view(self, center):
         view = self._pose_plot.getViewBox()
         if self._follow_pending:
-            height = 100 * max(view.height(), 1) / max(view.width(), 1)
-            visible = QRectF(0, 0, 100, height)
+            width = self._follow_size or (100 if self._track_extent is not None else 32)
+            visible = QRectF(0, 0, width, width * max(view.height(), 1) / max(view.width(), 1))
             self._follow_pending = False
         else:
             visible = view.viewRect()
-        visible.moveCenter(QPointF(x, y))
+        visible.moveCenter(center)
         view.setRange(rect=visible, padding=0)
+        self._follow_size = view.viewRect().width()
 
     @staticmethod
     def _section(name):
@@ -233,6 +278,9 @@ class TelemetryDashboard(QWidget):
         )
         for label, (value, convert) in zip(self._dynamics_values, dynamics, strict=True):
             label.setText(f"{convert(value):.2f}" if valid(value) else "—")
+        lateral, heading = latest.lateral_error, latest.heading_error
+        self._lateral_error_value.setText(f"{lateral:+.2f}" if valid(lateral) else "N/A")
+        self._heading_error_value.setText(f"{degrees(heading):+.2f}" if valid(heading) else "N/A")
         self._driver_inputs.set_command(latest.applied_command)
         self._draw_pose(samples)
 
@@ -254,26 +302,11 @@ class TelemetryDashboard(QWidget):
             f"Heading {degrees(yaw):+.1f}°" if valid(yaw) else "Heading —°",
         )
         self._pose_value.setText("     ".join(fields))
-        if valid(position_x, position_y, yaw):
-            points = vehicle_outline(position_x, position_y, yaw)
-            self._marker.setData(points[:, 0], points[:, 1])
-        else:
-            self._marker.clear()
         if valid(position_x, position_y):
             self._position_dot.setData([position_x], [position_y])
-            if self._track_extent is not None:
-                if self._follow_button.isChecked():
-                    self._center_track_view(position_x, position_y)
-            else:
-                center = self._follow_center
-                if center is None or abs(position_x - center[0]) > 10 or abs(position_y - center[1]) > 10:
-                    self._follow_center = (position_x, position_y)
-                    self._pose_plot.setRange(
-                        xRange=(position_x - 16, position_x + 16),
-                        yRange=(position_y - 16, position_y + 16), padding=0,
-                    )
         else:
             self._position_dot.clear()
+        self._update_camera(latest)
 
     def _update_status(self):
         status = self._history.status(monotonic())

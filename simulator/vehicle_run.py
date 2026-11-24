@@ -50,7 +50,7 @@ def planar_initial_parameters(pose: PlanarPose | None):
 
 def run_vehicle(
     controller, csv_file, *, archive, duration, fmu_step, controller_period, initial_pose=None,
-    telemetry_callback=None, dt_telemetry=None, real_time=False,
+    telemetry_callback=None, dt_telemetry=None, real_time=False, tracking_projection=None,
 ):
     engine = SimulationEngine(
         FMUWrapper(archive, initial_parameters=planar_initial_parameters(initial_pose)),
@@ -62,17 +62,24 @@ def run_vehicle(
         telemetry_callback=telemetry_callback,
         dt_telemetry=dt_telemetry,
         real_time=real_time,
+        tracking_projection=tracking_projection,
     )
     result = engine.run(0.0, duration)
     tat_ms = result.tat_ms
     total_loop_time_s = result.total_loop_time_s
     n_steps = len(result.time_s)
 
+    tracking_columns = np.full((n_steps, 3), np.nan)
+    for index, error in result.tracking.items():
+        if index > 0:
+            tracking_columns[index - 1] = error.s, error.lateral_error, error.heading_error
     np.savetxt(
         csv_file,
-        np.column_stack([result.time_s, tat_ms, *(result.outputs[name] for name in output_names)]),
+        np.column_stack([result.time_s, tat_ms, *(result.outputs[name] for name in output_names),
+                         tracking_columns]),
         delimiter=",",
-        header=",".join(["time_s", "tat_ms", *output_names]),
+        header=",".join(["time_s", "tat_ms", *output_names, "tracking_s_m", "lateral_error_m",
+                         "heading_error_rad"]),
         comments="",
     )
 

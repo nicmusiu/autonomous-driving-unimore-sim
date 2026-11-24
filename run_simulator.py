@@ -12,6 +12,7 @@ from controllers.factory import make_controller
 from simulator.vehicle_run import run_vehicle
 from scenarios import load_track
 from scenarios.initial_pose import resolve_initial_pose
+from scenarios.projection import TrackProjection
 
 
 def main():
@@ -41,18 +42,21 @@ def main():
             config.telemetry, enabled=enabled, endpoint=args.telemetry_endpoint, period=args.telemetry_period,
         )
         override(config, simulation=simulation, controller=settings, telemetry=telemetry).validate_timing(
-            include_telemetry=telemetry.enabled,
+            include_telemetry=telemetry.enabled or config.scenario is not None,
         )
         pose = config.initial_pose
-        track = None
+        track = (
+            load_track(config.scenario.track_file, yaw_unit=config.scenario.yaw_unit)
+            if config.scenario is not None else None
+        )
         if isinstance(pose, ReferencePose):
-            track = load_track(config.scenario.track_file, yaw_unit=config.scenario.yaw_unit)
             initial_pose = resolve_initial_pose(pose, track)
             print("Initialization mode: reference trajectory")
             print(f"Reference index: {pose.reference_index}")
         else:
             initial_pose = resolve_initial_pose(pose)
             print(f"Initialization mode: {'FMU default' if pose is None else 'explicit pose'}")
+        tracking_projection = TrackProjection(track) if track is not None else None
         with ExitStack() as stack:
             if settings.mode == "remote":
                 controller = RemoteController(
@@ -66,7 +70,8 @@ def main():
             run_vehicle(
                 controller, simulation.csv,
                 telemetry_callback=publisher.publish if publisher is not None else None,
-                dt_telemetry=telemetry.period if publisher is not None else None,
+                dt_telemetry=telemetry.period if publisher is not None or tracking_projection is not None else None,
+                tracking_projection=tracking_projection,
                 real_time=simulation.real_time, archive=simulation.fmu_path, duration=simulation.duration,
                 fmu_step=simulation.fmu_step, controller_period=settings.period, initial_pose=initial_pose,
             )

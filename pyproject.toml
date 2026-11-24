@@ -23,3 +23,6 @@ gui = ["PySide6>=6.8,<7", "pyqtgraph>=0.14,<0.15"]
 packages = ["simulator", "controllers", "communication", "visualization", "scenarios", "models"]
 py-modules = ["configuration", "run_simulator", "run_controller", "run_gui"]
 include-package-data = false
+
+[tool.setuptools.package-data]
+visualization = ["assets/*.svg"]

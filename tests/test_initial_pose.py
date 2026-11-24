@@ -118,7 +118,7 @@ class InitialPoseTests(TestCase):
         self.assertEqual(benchmark.call_args.kwargs["initial_pose"], PlanarPose(100, 60, -pi / 4))
         self.assertIn("Initialization mode: reference trajectory\nReference index: 1", output)
 
-    def test_default_and_explicit_startup_do_not_read_track(self):
+    def test_default_and_explicit_startup_without_scenario_do_not_read_track(self):
         for fields, expected, label in (
             ({}, None, "FMU default"),
             ({"initial_pose": None}, None, "FMU default"),
@@ -126,11 +126,23 @@ class InitialPoseTests(TestCase):
         ):
             with self.subTest(fields=fields):
                 loader, benchmark, output = self.start_simulator(
-                    **fields, scenario={"track_file": "missing.json"}, controller={"mode": "local"},
+                    **fields, controller={"mode": "local"},
                 )
                 loader.assert_not_called()
                 self.assertEqual(benchmark.call_args.kwargs["initial_pose"], expected)
                 self.assertIn(f"Initialization mode: {label}", output)
+
+    def test_configured_scenario_monitors_without_publishing_or_initializing_from_track(self):
+        loader, benchmark, _ = self.start_simulator(
+            scenario={"track_file": "center.json"},
+            telemetry={"enabled": False, "period": 0.01},
+        )
+        loader.assert_called_once()
+        options = benchmark.call_args.kwargs
+        self.assertIsNone(options["initial_pose"])
+        self.assertIsNone(options["telemetry_callback"])
+        self.assertEqual(options["dt_telemetry"], 0.01)
+        self.assertTrue(callable(options["tracking_projection"]))
 
     def test_invalid_track_fails_before_opening_communication_or_running_fmu(self):
         for filename, yaw, message in (

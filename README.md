@@ -43,7 +43,9 @@ python run_gui.py --config config/simulation.json
 python run_simulator.py --config config/simulation.json --real-time
 ```
 
-The dashboard opens in Track Overview. Follow Vehicle centers the view on the latest position while preserving zoom. Reset View restores the full track. The dashboard shows telemetry freshness and works with both controller modes.
+With a configured track, the dashboard opens in Track Overview. Follow Vehicle keeps global orientation while centering on the car. Ego-centric rotates the track around the vehicle so the nose points up. Both follow modes preserve zoom. Reset View restores the full track. The dashboard shows telemetry freshness and works with both controller modes.
+
+With a configured track, the simulator measures signed lateral and heading errors at the telemetry period even in headless runs with publishing disabled. The dashboard shows both errors when available. See the [sampling and CSV conventions](docs/architecture.md#tracking-errors).
 
 For remote headless operation, start the controller and then run:
 

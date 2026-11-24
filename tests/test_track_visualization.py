@@ -13,6 +13,7 @@ import numpy as np
 
 import run_gui
 from communication.messages import CommandSample, TelemetrySample
+from models import load_model
 from scenarios import load_track
 from visualization.telemetry_buffer import TelemetryBuffer
 
@@ -28,9 +29,11 @@ class TrackVisualizationTests(TestCase):
         }), encoding="utf-8")
 
     def test_launcher_loads_configured_track_once(self):
+        model_path = Path(__file__).resolve().parents[1] / "config/models/example/model.json"
         config = self.directory / "config.json"
         config.write_text(json.dumps({
             "scenario": {"track_file": self.track_path.name},
+            "model": {"model_file": str(model_path)},
         }), encoding="utf-8")
         app = Mock(return_value=Mock(exec=Mock(return_value=0)))
         dashboard = Mock()
@@ -45,8 +48,9 @@ class TrackVisualizationTests(TestCase):
             }),
         ):
             self.assertEqual(run_gui.main(), 0)
-        loader.assert_called_once_with(self.track_path)
+        loader.assert_called_once_with(self.track_path, yaw_unit=None)
         np.testing.assert_array_equal(dashboard.call_args.kwargs["track"].x, [400, 500, 600])
+        self.assertEqual(dashboard.call_args.kwargs["model"], load_model(model_path))
 
     def test_launcher_without_scenario_skips_track_loader(self):
         app = Mock(return_value=Mock(exec=Mock(return_value=0)))
@@ -85,10 +89,10 @@ class TrackVisualizationTests(TestCase):
     def test_static_geometry_modes_and_bounded_telemetry_offscreen(self):
         with patch.dict("os.environ", {"QT_QPA_PLATFORM": "offscreen"}):
             from PySide6.QtCore import QPointF
-            from PySide6.QtWidgets import QApplication
+            from pyqtgraph import mkQApp
             from visualization.dashboard import TelemetryDashboard
 
-            app = QApplication.instance() or QApplication([])
+            app = mkQApp()
         track = load_track(self.track_path)
         subscriber = Mock()
         window = TelemetryDashboard(subscriber, TelemetryBuffer(capacity=2), track=track)
@@ -106,7 +110,9 @@ class TrackVisualizationTests(TestCase):
             "Reference start": (track.x[:1], track.y[:1]),
         }
         self.assertEqual(window._status.text(), "Waiting for telemetry")
-        self.assertIsNone(window._marker.getData()[0])
+        self.assertEqual(window._lateral_error_value.text(), "N/A")
+        self.assertEqual(window._heading_error_value.text(), "N/A")
+        self.assertFalse(window._marker.isVisible())
         self.assertTrue(window._overview_button.isChecked())
         overview = view.viewRect()
         self.assertLess(overview.left(), min(track.x_left))
@@ -123,10 +129,12 @@ class TrackVisualizationTests(TestCase):
         above = view.mapViewToScene(QPointF(400, 810))
         self.assertAlmostEqual(right.x() - origin.x(), origin.y() - above.y())
 
-        def publish(time, x, y):
+        def publish(time, x, y, yaw=pi / 2):
             subscriber.receive_sample.side_effect = [
-                TelemetrySample(time, 10, 20, 2, (1, 2, 3, 4), position_x=x, position_y=y, yaw=pi / 2,
-                                applied_command=CommandSample(0.6, 0.1, 0.2)),
+                TelemetrySample(time, 10, 20, 2, (1, 2, 3, 4), position_x=x, position_y=y, yaw=yaw,
+                                applied_command=CommandSample(0.6, 0.1, 0.2),
+                                lateral_error=-1.25 if time == 1 else None,
+                                heading_error=pi / 4 if time == 1 else None),
                 None,
             ]
             with patch("visualization.dashboard.monotonic", return_value=time):
@@ -140,8 +148,11 @@ class TrackVisualizationTests(TestCase):
             self.assertEqual(view.viewRect(), overview_zoom)
             self.assertEqual(window._speed_value.text(), "36.0")
             self.assertEqual(window._gear_value.text(), "2")
+            self.assertEqual(window._lateral_error_value.text(), "-1.25")
+            self.assertEqual(window._heading_error_value.text(), "+45.00")
             self.assertEqual(window._driver_inputs._throttle[0].value(), 60)
-            np.testing.assert_allclose([axis[0] for axis in window._marker.getData()], [410, 802.3])
+            self.assertTrue(window._marker.isVisible())
+            self.assertAlmostEqual(window._marker.mapToParent(QPointF(461, 104)).x(), 410)
 
             window._follow_button.click()
             self.assertAlmostEqual(view.viewRect().width(), 100, delta=1)
@@ -150,10 +161,36 @@ class TrackVisualizationTests(TestCase):
             zoomed = view.viewRect()
             publish(2, 420, 805)
             publish(3, 430, 810)
+            self.assertEqual(window._lateral_error_value.text(), "N/A")
+            self.assertEqual(window._heading_error_value.text(), "N/A")
             self.assertAlmostEqual(view.viewRect().width(), zoomed.width())
             self.assertAlmostEqual(view.viewRect().center().x(), 430)
             self.assertAlmostEqual(view.viewRect().center().y(), 810)
             np.testing.assert_array_equal(window._trajectory.getData(), ([420, 430], [805, 810]))
+
+            window._ego_button.click()
+            self.assertAlmostEqual(view.viewRect().width(), zoomed.width())
+            self.assertAlmostEqual(view.viewRect().center().x(), 0)
+            self.assertAlmostEqual(view.viewRect().center().y(), 0)
+            view.scaleBy((0.8, 0.8))
+            ego_width = view.viewRect().width()
+            publish(3.1, 430, 810, pi - 0.01)
+            before_wrap = items["Reference"].mapToParent(QPointF(400, 800))
+            publish(3.2, 430, 810, -pi + 0.01)
+            after_wrap = items["Reference"].mapToParent(QPointF(400, 800))
+            self.assertLess((after_wrap - before_wrap).manhattanLength(), 1)
+            nose = window._marker.mapToParent(QPointF(461, 104))
+            self.assertAlmostEqual(nose.x(), 0)
+            self.assertGreater(nose.y(), 0)
+            self.assertEqual(items["Left boundary"].transform(), window._trajectory.transform())
+            self.assertAlmostEqual(view.viewRect().width(), ego_width)
+            publish(3.3, 430, 810, None)
+            self.assertFalse(window._marker.isVisible())
+            self.assertEqual(items["Reference"].mapToParent(QPointF(400, 800)), after_wrap)
+            window._follow_button.click()
+            self.assertTrue(items["Reference"].transform().isIdentity())
+            self.assertAlmostEqual(view.viewRect().width(), ego_width)
+            self.assertAlmostEqual(view.viewRect().center().x(), 430)
 
             window._reset_view_button.click()
             self.assertTrue(window._overview_button.isChecked())
@@ -168,3 +205,29 @@ class TrackVisualizationTests(TestCase):
                 setter.assert_not_called()
         for name, expected in static.items():
             np.testing.assert_array_equal(items[name].getData(), expected)
+
+    @skipUnless(find_spec("PySide6") and find_spec("pyqtgraph"), "Optional GUI dependencies are unavailable")
+    def test_svg_vehicle_geometry_and_com_anchor(self):
+        with patch.dict("os.environ", {"QT_QPA_PLATFORM": "offscreen"}):
+            from PySide6.QtCore import QPointF
+            from PySide6.QtGui import QTransform
+            from pyqtgraph import mkQApp
+            from visualization.vehicle_item import VehicleItem
+
+            app = mkQApp()
+            model = load_model(Path(__file__).resolve().parents[1] / "config/models/example/model.json")
+            item = VehicleItem(model)
+            self.assertTrue(item._svg.isValid())
+            width = (model.geometry.front_track + model.geometry.rear_track) / 2
+            anchor = QPointF(380 - 1.4 * 280 / model.geometry.wheelbase, 104 - 0.05 * 120 / width)
+            for yaw, expected in ((0, (1.4, -0.05)), (pi / 2, (0.05, 1.4)), (-pi / 2, (-0.05, -1.4))):
+                item.place(11, 23, yaw, QTransform())
+                front = item.mapToParent(QPointF(380, 104))
+                rear = item.mapToParent(QPointF(100, 104))
+                left = item.mapToParent(QPointF(380, 44))
+                right = item.mapToParent(QPointF(380, 164))
+                self.assertAlmostEqual((front - rear).manhattanLength(), model.geometry.wheelbase)
+                self.assertAlmostEqual((left - right).manhattanLength(), width)
+                np.testing.assert_allclose((front.x() - 11, front.y() - 23), expected)
+                np.testing.assert_allclose(item.mapToParent(anchor).toTuple(), (11, 23))
+            app.processEvents()

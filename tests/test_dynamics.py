@@ -14,7 +14,7 @@ from configuration import SimulationConfig
 from controllers import BaseController, VehicleCommand
 from simulator.simulation_engine import SimulationEngine, VehicleState
 from simulator.vehicle_run import state_variables
-from visualization.dynamics import acceleration_g, engine_rpm, pedal_percent, speed_kmh, steering_rotation, vehicle_outline
+from visualization.dynamics import acceleration_g, engine_rpm, pedal_percent, speed_kmh, steering_rotation
 from visualization.telemetry_buffer import TelemetryBuffer, TelemetryStatus
 
 
@@ -72,10 +72,10 @@ class DynamicsTests(TestCase):
         )
 
     def test_yaw_extraction_pose_and_held_commands(self):
-        for matrix, expected, front in [
-            ((1, 0), 0.0, (12.3, 11)),
-            ((0, 1), pi / 2, (10, 13.3)),
-            ((0, -1), -pi / 2, (10, 8.7)),
+        for matrix, expected in [
+            ((1, 0), 0.0),
+            ((0, 1), pi / 2),
+            ((0, -1), -pi / 2),
         ]:
             with self.subTest(yaw=expected):
                 fmu = Mock()
@@ -105,8 +105,6 @@ class DynamicsTests(TestCase):
                 for field, (name, _) in SIGNALS.items():
                     self.assertEqual(getattr(state, field), values[name])
                 self.assertEqual(state.yaw, expected)
-                np.testing.assert_allclose(vehicle_outline(state.position_x, state.position_y, state.yaw)[0],
-                                           front)
                 self.assertNotIn(state_variables["longitudinal_velocity"], fmu.get_outputs.call_args_list[2].args[0])
 
     def test_missing_signal_surfaces_error_and_closes_fmu(self):
@@ -149,10 +147,10 @@ class DynamicsTests(TestCase):
     def test_dashboard_offscreen_pose_pedals_and_legacy_samples(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtCore import QPointF
-        from PySide6.QtWidgets import QApplication
+        from pyqtgraph import mkQApp
         from visualization.dashboard import TelemetryDashboard
 
-        app = QApplication.instance() or QApplication([])
+        app = mkQApp()
         legacy = VehicleState(0, 10, 10 * tau, 2, (1, 2, 3, 4))
         state = replace(
             legacy, sim_time=1, position_x=10, position_y=20, yaw=pi / 2,
@@ -170,13 +168,15 @@ class DynamicsTests(TestCase):
         try:
             app.processEvents()
             window._refresh()
-            self.assertIsNone(window._marker.getData()[0])
+            self.assertFalse(window._marker.isVisible())
             self.assertEqual(window._driver_inputs.angle.text(), "—")
             window._refresh()
-            x, y = window._marker.getData()
-            np.testing.assert_allclose((x[0], y[0]), (10, 22.3))
+            self.assertTrue(window._marker.isVisible())
+            nose = window._marker.mapToParent(QPointF(461, 104))
+            self.assertAlmostEqual(nose.x(), 10.0)
+            self.assertGreater(nose.y(), 20.0)
             view = window._pose_plot.getViewBox()
-            self.assertLess(view.mapViewToScene(QPointF(x[0], y[0])).y(),
+            self.assertLess(view.mapViewToScene(nose).y(),
                             view.mapViewToScene(QPointF(10, 20)).y())
             self.assertEqual(window._driver_inputs._throttle[0].value(), 75)
             self.assertEqual(window._driver_inputs._brake[0].value(), 25)
@@ -198,6 +198,6 @@ class DynamicsTests(TestCase):
             ))
             app.processEvents()
             window._refresh()
-            self.assertIsNone(window._marker.getData()[0])
+            self.assertFalse(window._marker.isVisible())
         finally:
             window.close()
