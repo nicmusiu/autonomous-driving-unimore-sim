@@ -25,11 +25,6 @@ def _profiles(data):
     return profiles
 
 
-def speed_profile_names(path):
-    """Return the profile keys, without reading profile values into TrackData."""
-    return tuple(_profiles(_read_track(path)))
-
-
 def _array(value, name, minimum=1):
     if not isinstance(value, list) or any(isinstance(item, list) for item in value):
         raise ValueError(f"{name} must be a one-dimensional array")

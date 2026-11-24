@@ -42,7 +42,10 @@ def state(x=0, y=0, yaw=0):
 
 class PurePursuitTests(TestCase):
     def controller(self, points, model=MODEL, lookahead=4):
-        return PurePursuitController(model, track_data(points), lookahead_distance=lookahead, throttle=0.1)
+        return PurePursuitController(
+            model, track_data(points), lookahead_distance=lookahead,
+            speed_controller=ProportionalSpeedController(2.5, 0.1, 0.1),
+        )
 
     def test_straight_uses_rear_axle_and_chassis_heading(self):
         controller = self.controller([(100, 10), (100, 20)])
@@ -54,7 +57,7 @@ class PurePursuitTests(TestCase):
     def test_proportional_pedals_leave_lateral_control_independent(self):
         points = [(0, 0), (10, 10)]
         controller = PurePursuitController(
-            MODEL, track_data(points), lookahead_distance=4, throttle=0.1,
+            MODEL, track_data(points), lookahead_distance=4,
             speed_controller=ProportionalSpeedController(5, 0.2, 0.1),
         )
         original = self.controller(points).compute(0, state())
@@ -95,7 +98,7 @@ class PurePursuitTests(TestCase):
         with self.assertRaisesRegex(ValueError, "distinct"):
             self.controller([(0, 0), (0, 0)])
         with self.assertRaisesRegex(ValueError, "requires configured model and scenario"):
-            make_controller(ControllerConfig(type="pure_pursuit"), scenario=ScenarioConfig(Path("unused.json")))
+            make_controller(ControllerConfig(), scenario=ScenarioConfig(Path("unused.json")))
         controller = self.controller([(0, 0), (5, 0)])
         for pose in (None, replace(state(), rear_axle_x=None), replace(state(), yaw=float("nan"))):
             with self.subTest(pose=pose), self.assertRaisesRegex(ValueError, "rear axle"):
@@ -111,7 +114,7 @@ class PurePursuitTests(TestCase):
             }), encoding="utf-8")
             config = folder / "config.json"
             config.write_text(json.dumps({
-                "controller": {"type": "pure_pursuit", "mode": "local"},
+                "controller": {"mode": "local"},
                 "model": {"model_file": "model.json"},
                 "scenario": {"track_file": "track.json"},
                 "initial_pose": {"reference_index": 0},
@@ -120,7 +123,7 @@ class PurePursuitTests(TestCase):
                 patch("sys.argv", ["run_simulator.py", "--config", str(config)]),
                 patch("run_simulator.load_track", wraps=load_track) as startup_loader,
                 patch("controllers.factory.load_track") as factory_loader,
-                patch("run_simulator.run_benchmark") as benchmark,
+                patch("run_simulator.run_vehicle") as benchmark,
             ):
                 run_simulator.main()
             startup_loader.assert_called_once()

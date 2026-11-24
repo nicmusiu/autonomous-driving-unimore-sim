@@ -9,14 +9,14 @@ from communication.remote_controller import RemoteController
 from communication.telemetry_publisher import TelemetryPublisher
 from configuration import ReferencePose, load_config, override
 from controllers.factory import make_controller
-from main import run_benchmark
+from simulator.vehicle_run import run_vehicle
 from scenarios import load_track
 from scenarios.initial_pose import resolve_initial_pose
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the FMU benchmark.")
-    parser.add_argument("--config", help="Path to shared JSON configuration")
+    parser = argparse.ArgumentParser(description="Run the headless FMU simulation.")
+    parser.add_argument("--config", default="config/simulation.json", help="Path to shared JSON configuration")
     parser.add_argument("--endpoint")
     parser.add_argument("--connection-timeout-ms", type=int)
     parser.add_argument("--response-timeout-ms", type=int)
@@ -63,7 +63,7 @@ def main():
             else:
                 controller = make_controller(settings, model_config=config.model, scenario=config.scenario, track=track)
             publisher = stack.enter_context(TelemetryPublisher(telemetry.endpoint)) if telemetry.enabled else None
-            run_benchmark(
+            run_vehicle(
                 controller, simulation.csv,
                 telemetry_callback=publisher.publish if publisher is not None else None,
                 dt_telemetry=telemetry.period if publisher is not None else None,

@@ -13,17 +13,14 @@ class PurePursuitController(BaseController):
     """Fixed-lookahead lateral control about the measured rear axle midpoint."""
 
     def __init__(
-        self, model: ModelData, track: TrackData, *, lookahead_distance: float, throttle: float,
-        speed_controller: ProportionalSpeedController | None = None,
+        self, model: ModelData, track: TrackData, *, lookahead_distance: float,
+        speed_controller: ProportionalSpeedController,
     ):
         if (
             type(lookahead_distance) not in (float, int) or not isfinite(lookahead_distance)
             or lookahead_distance <= 0
         ):
             raise ValueError("Pure Pursuit lookahead_distance must be finite and positive")
-        if type(throttle) not in (float, int):
-            raise ValueError("Pure Pursuit throttle must be a number between 0 and 1")
-        self._throttle = VehicleCommand(throttle, 0.0, 0.0).throttle
         self._speed_controller = speed_controller
         self._lookahead_squared = float(lookahead_distance) * float(lookahead_distance)
         if not isfinite(self._lookahead_squared) or not self._lookahead_squared:
@@ -90,8 +87,5 @@ class PurePursuitController(BaseController):
         curvature = 2 * lateral / (target @ target)
         steering = self._steering.ratio * atan(self._wheelbase * curvature)
         steering = min(max(steering, self._steering.command_min), self._steering.command_max)
-        throttle, brake = (
-            (self._throttle, 0.0) if self._speed_controller is None
-            else self._speed_controller.compute(vehicle_state.vx)
-        )
+        throttle, brake = self._speed_controller.compute(vehicle_state.vx)
         return VehicleCommand(throttle, brake, steering)

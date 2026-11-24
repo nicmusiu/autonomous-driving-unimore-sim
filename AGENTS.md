@@ -1,11 +1,8 @@
 # Development guidelines
 
-- Keep vehicle-specific FMI signal names in the benchmark configuration. The simulation engine should consume a supplied state and output mapping.
-- Keep FMI lifecycle and typed variable access in `simulator/fmu_wrapper.py`. Keep step scheduling, command hold, sampling, and timing in `simulator/simulation_engine.py`.
-- Keep local controllers independent of FMPy and ZeroMQ. Implement remote control through `BaseController` and keep ZeroMQ in `communication/` and the transport entry points.
-- Schedule simulation work using simulation time and integer FMU step counts. Preserve pre-step controller sampling, post-step CSV sampling, and separate `doStep()` and loop timing.
-- Keep telemetry optional and best-effort. Keep controller exchanges synchronous and surface communication failures.
-- Declare dependencies in `pyproject.toml` and use `python -m pip install -e ".[dev]"` in the project virtual environment.
-- Use `python -B -m unittest discover -s tests -v` for regression checks. Use mocked FMUs for scheduler and wrapper tests and loopback sockets for transport tests. When changing the benchmark, compare the vehicle trajectory as well as the CSV schema.
-- Keep proprietary FMU archives, Python environments, bytecode, and generated run output out of Git. Place ad hoc benchmark output under the ignored `results/` directory.
-- Update the relevant [documentation](docs/) when changing public interfaces or execution steps.
+- Keep FMI lifecycle and typed batched access in `simulator/fmu_wrapper.py`. Keep vehicle-specific signal mappings in `simulator/vehicle_run.py`.
+- Keep multirate scheduling in `SimulationEngine`. Preserve simulation-time deadlines, pre-step controller sampling, post-step CSV sampling, and separate doStep and loop timing.
+- Keep lateral and longitudinal control logic separate. Keep local control independent of FMPy and ZeroMQ. Keep remote exchanges synchronous, telemetry best-effort and the GUI read-only.
+- Use `config/simulation.json` for operation. Keep model and track files separate and resolve configured paths relative to the shared JSON.
+- Install test dependencies with `python -m pip install -e ".[dev]"`. Run `QT_QPA_PLATFORM=offscreen python -B -m unittest discover -s tests -v`. Use mocked FMUs, synthetic assets and loopback sockets in tests. For runtime changes compare commands, trajectories and CSV schema.
+- Keep proprietary assets, local environments, bytecode and generated output out of Git. Use `results/` for local ad hoc outputs. Update the [architecture documentation](docs/architecture.md) when changing public interfaces or execution steps.

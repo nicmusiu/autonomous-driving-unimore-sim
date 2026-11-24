@@ -11,7 +11,6 @@ requires-python = ">=3.12"
 dependencies = [
     "FMPy==0.3.32",
     "numpy==2.5.5",
-    "matplotlib==3.11.2",
     "pyzmq==27.3.0",
 ]
 
@@ -22,5 +21,5 @@ gui = ["PySide6>=6.8,<7", "pyqtgraph>=0.14,<0.15"]
 
 [tool.setuptools]
 packages = ["simulator", "controllers", "communication", "visualization", "scenarios", "models"]
-py-modules = ["configuration", "main", "run_simulator", "run_controller", "run_telemetry", "run_gui"]
+py-modules = ["configuration", "run_simulator", "run_controller", "run_gui"]
 include-package-data = false

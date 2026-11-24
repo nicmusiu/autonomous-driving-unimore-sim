@@ -80,36 +80,6 @@ class ReferencePose:
 
 
 @dataclass(frozen=True)
-class ConstantConfig:
-    throttle: float = 1.0
-    brake: float = 0.0
-    steering: float = 0.0
-
-    def __post_init__(self):
-        _number("controller.constant.throttle", self.throttle, minimum=0, maximum=1)
-        _number("controller.constant.brake", self.brake, minimum=0, maximum=1)
-        _number("controller.constant.steering", self.steering)
-
-
-@dataclass(frozen=True)
-class SineConfig:
-    throttle: float = 0.4
-    brake: float = 0.0
-    amplitude: float = 2.0
-    frequency: float = 0.1
-    phase: float = 0.0
-    offset: float = 0.0
-
-    def __post_init__(self):
-        _number("controller.sine.throttle", self.throttle, minimum=0, maximum=1)
-        _number("controller.sine.brake", self.brake, minimum=0, maximum=1)
-        for name in ("amplitude", "frequency"):
-            _number(f"controller.sine.{name}", getattr(self, name), minimum=0)
-        for name in ("phase", "offset"):
-            _number(f"controller.sine.{name}", getattr(self, name))
-
-
-@dataclass(frozen=True)
 class ProportionalSpeedConfig:
     target_speed: float = 5.0
     kp_throttle: float = 0.2
@@ -123,29 +93,22 @@ class ProportionalSpeedConfig:
 @dataclass(frozen=True)
 class PurePursuitConfig:
     lookahead_distance: float = 8.0
-    throttle: float = 0.16
-    speed_control: ProportionalSpeedConfig | None = None
+    speed_control: ProportionalSpeedConfig = ProportionalSpeedConfig()
 
     def __post_init__(self):
         _number("controller.pure_pursuit.lookahead_distance", self.lookahead_distance, positive=True)
-        _number("controller.pure_pursuit.throttle", self.throttle, minimum=0, maximum=1)
 
 
 @dataclass(frozen=True)
 class ControllerConfig:
-    type: str = "constant"
     mode: str = "remote"
     period: float = 0.020
     endpoint: str = "tcp://127.0.0.1:5555"
     connection_timeout_ms: int = 2000
     response_timeout_ms: int = 2000
-    constant: ConstantConfig = ConstantConfig()
-    sine: SineConfig = SineConfig()
     pure_pursuit: PurePursuitConfig = PurePursuitConfig()
 
     def __post_init__(self):
-        if self.type not in ("constant", "sine", "pure_pursuit"):
-            raise ValueError("controller.type must be constant, sine, or pure_pursuit")
         if self.mode not in ("local", "remote"):
             raise ValueError("controller.mode must be local or remote")
         _number("controller.period", self.period, positive=True)
@@ -182,14 +145,9 @@ class GUIConfig:
 @dataclass(frozen=True)
 class ScenarioConfig:
     track_file: Path
-    speed_profile: str | None = None
     yaw_unit: str | None = None
 
     def __post_init__(self):
-        if self.speed_profile is not None and (
-            not isinstance(self.speed_profile, str) or not self.speed_profile.strip()
-        ):
-            raise ValueError("scenario.speed_profile must be a nonempty string or null")
         if self.yaw_unit not in (None, "rad", "deg"):
             raise ValueError("scenario.yaw_unit must be 'rad', 'deg', or null")
 
@@ -244,14 +202,13 @@ def load_config(path=None, *, validate_timing=True):
             if name in simulation:
                 simulation[name] = _resolve_path(base, f"simulation.{name}", simulation[name])
         controller = _object(root.get("controller", {}), "controller", ControllerConfig)
-        for name, schema in (("constant", ConstantConfig), ("sine", SineConfig), ("pure_pursuit", PurePursuitConfig)):
-            if name in controller:
-                values = _object(controller[name], f"controller.{name}", schema)
-                if name == "pure_pursuit" and values.get("speed_control") is not None:
-                    values["speed_control"] = ProportionalSpeedConfig(**_object(
-                        values["speed_control"], "controller.pure_pursuit.speed_control", ProportionalSpeedConfig,
-                    ))
-                controller[name] = schema(**values)
+        if "pure_pursuit" in controller:
+            values = _object(controller["pure_pursuit"], "controller.pure_pursuit", PurePursuitConfig)
+            if "speed_control" in values:
+                values["speed_control"] = ProportionalSpeedConfig(**_object(
+                    values["speed_control"], "controller.pure_pursuit.speed_control", ProportionalSpeedConfig,
+                ))
+            controller["pure_pursuit"] = PurePursuitConfig(**values)
         pose = root.get("initial_pose")
         if pose is not None:
             if isinstance(pose, dict) and "reference_index" in pose:

@@ -139,7 +139,7 @@ class FMUWrapperTests(TestCase):
 
     def test_optional_pose_is_written_after_setup_before_entering_initialization(self):
         from configuration import PlanarPose
-        from main import planar_initial_parameters
+        from simulator.vehicle_run import planar_initial_parameters
 
         pose = PlanarPose(100, 20, 0.5)
         wrapper = FMUWrapper("test.fmu", initial_parameters=planar_initial_parameters(pose))

@@ -9,7 +9,6 @@ import numpy as np
 
 from configuration import Configuration, load_config
 from scenarios import load_track
-from scenarios.track_loader import speed_profile_names
 
 
 class TrackTests(TestCase):
@@ -51,7 +50,6 @@ class TrackTests(TestCase):
         np.testing.assert_array_equal(track.s, [0, 1, 2])
         self.assertEqual(track.ds, 1)
         self.assertEqual(track.name, "synthetic")
-        self.assertEqual(speed_profile_names(path), ("slow", "fast"))
         self.assertIsNone(load_track(path).v_ref)
         with self.assertRaisesRegex(ValueError, "units are unspecified"):
             load_track(path, "slow")
@@ -101,18 +99,18 @@ class TrackTests(TestCase):
         self.assertEqual(load_config(self.write({})), Configuration())
         self.assertEqual(load_config(self.write({"scenario": None})), Configuration())
         config = load_config(self.write({
-            "scenario": {"track_file": "assets/center.json", "speed_profile": "test"},
+            "scenario": {"track_file": "assets/center.json", "yaw_unit": "rad"},
             "initial_pose": {"x": 5},
         }))
         self.assertEqual(config.scenario.track_file, self.directory / "assets/center.json")
-        self.assertEqual(config.scenario.speed_profile, "test")
+        self.assertEqual(config.scenario.yaw_unit, "rad")
         self.assertEqual(config.initial_pose.x, 5)
-        self.assertIsNone(load_config(self.write({"scenario": {"track_file": "missing.json"}})).scenario.speed_profile)
+        self.assertIsNone(load_config(self.write({"scenario": {"track_file": "missing.json"}})).scenario.yaw_unit)
 
     def test_scenario_validation(self):
         for scenario, message in (({}, "track_file is required"), ([], "JSON object"),
                                   ({"track_file": True}, "path string"),
-                                  ({"track_file": "track.json", "speed_profile": 5}, "nonempty string"),
+                                  ({"track_file": "track.json", "yaw_unit": 5}, "yaw_unit"),
                                   ({"track_file": "track.json", "reference_index": 0}, "Unknown field")):
             with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, message):
                 load_config(self.write({"scenario": scenario}))

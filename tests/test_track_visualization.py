@@ -27,10 +27,10 @@ class TrackVisualizationTests(TestCase):
             "Xr": [395, 500, 605], "Yr": [795, 815, 795],
         }), encoding="utf-8")
 
-    def test_launcher_loads_configured_track_once_and_ignores_speed_selection(self):
+    def test_launcher_loads_configured_track_once(self):
         config = self.directory / "config.json"
         config.write_text(json.dumps({
-            "scenario": {"track_file": self.track_path.name, "speed_profile": "not-needed-by-gui"},
+            "scenario": {"track_file": self.track_path.name},
         }), encoding="utf-8")
         app = Mock(return_value=Mock(exec=Mock(return_value=0)))
         dashboard = Mock()

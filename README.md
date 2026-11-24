@@ -1,70 +1,62 @@
-# Unimore FMU Vehicle Simulation
+# Unimore vehicle simulation
 
-A Python framework for running a vehicle model exported as a Functional Mock-up Unit (FMU). It steps the model with FMPy, runs command generators at a separate simulation rate, and records vehicle signals and execution timing.
+Run a vehicle FMU with Pure Pursuit lateral control and proportional speed control. The simulator runs headless, optionally paced against wall-clock time. A separate read-only dashboard can display the reference track, vehicle pose, dynamics, and driver inputs.
 
-## Implemented at this milestone
+## Install
 
-- FMI 2.0 Co-Simulation with typed variable access and batched reads.
-- Fixed-step simulation with a configurable controller period and zero-order command hold.
-- Shared JSON configuration for simulator, controller, and GUI launchers, including explicit planar and reference-index initialization for the supplied road.
-- Static track loading and validation through an optional scenario configuration, with an XY dashboard overlay.
-- Optional wall-clock pacing for simulations that need to run at approximately real-time speed.
-- Local constant and sinusoidal steering command generators. The benchmark uses constant full throttle, zero braking, and zero steering.
-- Optional fixed-lookahead Pure Pursuit with constant throttle and configured steering command bounds.
-- Synchronous ZeroMQ controller requests over TCP and optional best-effort telemetry on a separate TCP endpoint.
-- A read-only desktop vehicle dynamics monitor with a global XY trajectory, heading, speed and RPM plots, applied driver inputs, and sample freshness status.
-- CSV benchmark output, separate FMU step and simulation loop timing, and two Matplotlib figures in the local entry point.
-
-## Installation
-
-The milestone was verified with Python 3.12 on Linux. Supply an authorized, platform-compatible copy of `SportsCarUnimore.fmu` at the repository root. The archive is managed separately from Git. The mock and loopback tests can run without it.
+Use Python 3.12 and a virtual environment. Run the commands from the repository root.
 
 ```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
+# Optional desktop dashboard
+python -m pip install -e ".[gui]"
 ```
 
-[`pyproject.toml`](pyproject.toml) pins the four direct runtime dependencies used by the benchmark and ZeroMQ entry points. The `dev` extra currently adds no packages because testing uses the Python standard library. Transitive dependencies are resolved by pip.
+Supply your own FMI 2.0 Co-Simulation FMU, track JSON and vehicle model JSON. See [the architecture and asset formats](docs/architecture.md). The operational configuration points to local assets that are supplied separately.
 
-For the optional desktop monitor, install `python -m pip install -e ".[gui]"` in the same environment. Its PySide6 and pyqtgraph dependencies are unnecessary for the benchmark or headless tests.
+## Configure
+
+Edit [config/simulation.json](config/simulation.json) to select a run. Relative JSON paths are resolved from the configuration file's directory. Explicit CLI options override the JSON.
+
+| Section | Settings |
+| --- | --- |
+| `simulation` | `fmu_path`, `duration` in seconds, `fmu_step` in seconds, `real_time`, `csv` |
+| `initial_pose` | Omit or use `null` for FMU defaults. Use `x`, `y` in meters and `yaw` in radians for an explicit pose. Use `reference_index` for a zero-based track point with yaw. |
+| `scenario` | `track_file` and optional `yaw_unit` (`rad` or `deg`) |
+| `model` | `model_file` with static vehicle parameters |
+| `controller` | `mode` (`local` or `remote`), `period` in seconds, `endpoint`, `connection_timeout_ms`, `response_timeout_ms`, and `pure_pursuit` |
+| `controller.pure_pursuit` | `lookahead_distance` in meters and `speed_control` containing `target_speed` in m/s, `kp_throttle` and `kp_brake` |
+| `telemetry` | `enabled`, `period` in seconds, `endpoint` |
+| `gui` | `refresh_rate` in Hz, `history_size` in received samples |
+
+The simulation duration, controller period and enabled telemetry period must align with the FMU step. Controller and telemetry default to 20 ms periods and separate loopback TCP endpoints (ports 5555 and 5556). Changing asset paths selects the files. An FMU also needs the signal names and initialization mapping used by this project.
 
 ## Run
 
-| Entry point | Purpose |
-| --- | --- |
-| `python main.py` | Run the local benchmark, write `simulation_results.csv` in the working directory, and display plots. |
-| `python run_controller.py` | Host the constant command generator on `tcp://127.0.0.1:5555` by default. |
-| `python run_simulator.py` | Run the same benchmark with a remote controller and write CSV output. |
-| `python run_telemetry.py` | Print telemetry from `tcp://127.0.0.1:5556` by default. Publishing is enabled separately on the simulator. |
-| `python run_gui.py` | Open the desktop telemetry monitor on the same telemetry endpoint. The monitor can run without access to the FMU archive. |
+Run each command in its own terminal for remote control with the dashboard. Starting the GUI first gives its subscription time to connect.
 
-The benchmark simulates 10 seconds with a 1 ms FMU step and a 20 ms controller period. See [Getting started](docs/getting_started.md) for headless execution, separate-terminal instructions, and telemetry options.
+```sh
+python run_controller.py --config config/simulation.json
+python run_gui.py --config config/simulation.json
+python run_simulator.py --config config/simulation.json --real-time
+```
+
+The dashboard opens in Track Overview. Follow Vehicle centers the view on the latest position while preserving zoom. Reset View restores the full track. The dashboard shows telemetry freshness and works with both controller modes.
+
+For remote headless operation, start the controller and then run:
+
+```sh
+python run_simulator.py --config config/simulation.json --no-telemetry --no-real-time
+```
+
+For local operation, set `controller.mode` to `"local"` in the JSON and run the same simulator command without a controller process. Use `--telemetry` if you want to connect the dashboard to a local run. Use `--csv results/run.csv` to choose an output path after creating the ignored `results/` directory.
 
 ## Test
 
 ```sh
-python -B -m unittest discover -s tests -v
+QT_QPA_PLATFORM=offscreen python -B -m unittest discover -s tests -v
 ```
 
-The suite uses the standard library's `unittest`, mocked FMU instances, and local TCP sockets. [GitHub Actions](.github/workflows/tests.yml) runs it on pushes and pull requests on Ubuntu with Python 3.12. A full vehicle benchmark also requires the FMU.
-
-## Repository layout
-
-| Path | Responsibility |
-| --- | --- |
-| [`simulator/`](simulator/) | FMU lifecycle, state sampling, and simulation scheduling |
-| [`controllers/`](controllers/) | Command data and local controller implementations |
-| [`communication/`](communication/) | JSON messages, remote control, and telemetry transport |
-| [`visualization/`](visualization/) | Desktop dashboard and display-independent telemetry history |
-| [`scenarios/`](scenarios/) | Read-only track data and a JSON loader |
-| [`tests/`](tests/) | Controller, wrapper, scheduler, and communication tests |
-| [`docs/`](docs/) | [Architecture](docs/architecture.md), [getting started](docs/getting_started.md), and [FMU integration](docs/fmu_integration.md) |
-
-The optional scenario configuration supplies track geometry to the [dashboard and track diagnostic](docs/track_data.md). The simulator reads it at startup only when [reference-index initialization](docs/fmu_integration.md#optional-planar-initialization) is selected.
-
-The standalone [vehicle geometry diagnostic](docs/vehicle_geometry_diagnostic.md) measures axle locations, reference frames, and steering response using an authorized local FMU.
-
-## Milestone scope
-
-This repository currently implements fixed-grid simulation with a single vehicle FMU, a command generator, optional remote control and telemetry, and a read-only desktop monitor. Simulation controls from the GUI and FMI Model Exchange or FMI 3.0 support are outside this milestone.
+CI runs the tests with synthetic fixtures and ZeroMQ loopback. Optional checks skip when their local dependencies or the proprietary FMU are unavailable.

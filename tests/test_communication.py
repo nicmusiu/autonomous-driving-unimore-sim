@@ -11,7 +11,7 @@ from communication.messages import decode_command, decode_state, decode_telemetr
 from communication.remote_controller import ControllerCommunicationError, RemoteController
 from communication.telemetry_publisher import TelemetryPublisher
 from communication.telemetry_subscriber import TelemetrySubscriber
-from controllers import BaseController, ConstantCommandGenerator, VehicleCommand
+from controllers import BaseController, VehicleCommand
 from simulator import FMUWrapper
 from simulator.simulation_engine import SimulationEngine, VehicleState
 
@@ -200,9 +200,11 @@ class CommunicationTests(TestCase):
             client.compute(0.0, vehicle_state(0.0))
 
     def test_simulation_with_telemetry_and_no_subscribers(self):
+        controller = Mock(spec=BaseController)
+        controller.compute.return_value = VehicleCommand(1.0, 0.0, 0.0)
         with TelemetryPublisher("tcp://127.0.0.1:*", high_water_mark=1) as publisher:
             engine, fmu = self.make_engine(
-                ConstantCommandGenerator(throttle=1.0),
+                controller,
                 telemetry_callback=publisher.publish,
                 dt_telemetry=0.001,
             )

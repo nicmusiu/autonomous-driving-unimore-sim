@@ -99,17 +99,18 @@ class InitialPoseTests(TestCase):
         with (
             patch("sys.argv", ["run_simulator.py", "--config", str(path)]),
             patch("run_simulator.load_track", wraps=load_track) as loader,
-            patch("run_simulator.run_benchmark") as benchmark,
+            patch("run_simulator.run_vehicle") as benchmark,
+            patch("run_simulator.make_controller"),
             redirect_stdout(StringIO()) as output,
         ):
             run_simulator.main()
         return loader, benchmark, output.getvalue()
 
-    def test_startup_reuses_loader_units_once_and_skips_speed_profile(self):
+    def test_startup_loads_geometry_once_with_configured_yaw_units(self):
         self.write_track(self.geometry | {"Yaw": [90, -45, 180, -90]})
         loader, benchmark, output = self.start_simulator(
             initial_pose={"reference_index": 1},
-            scenario={"track_file": "center.json", "yaw_unit": "deg", "speed_profile": "unused"},
+            scenario={"track_file": "center.json", "yaw_unit": "deg"},
             controller={"mode": "local"},
         )
         loader.assert_called_once_with(self.track_path, yaw_unit="deg")
@@ -152,7 +153,7 @@ class InitialPoseTests(TestCase):
                     patch("sys.argv", ["run_simulator.py", "--config", str(path)]),
                     patch("run_simulator.RemoteController") as remote,
                     patch("run_simulator.TelemetryPublisher") as publisher,
-                    patch("run_simulator.run_benchmark") as benchmark,
+                    patch("run_simulator.run_vehicle") as benchmark,
                     redirect_stderr(StringIO()) as output,
                     self.assertRaises(SystemExit) as error,
                 ):

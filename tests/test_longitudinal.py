@@ -27,7 +27,7 @@ class LongitudinalControlTests(TestCase):
         self.assertEqual(ProportionalSpeedController(5, 0, 0.1).compute(3), (0, 0))
         self.assertEqual(ProportionalSpeedController(5, 0.2, 0).compute(7), (0, 0))
 
-    def test_configuration_is_optional_and_rejects_negative_gains(self):
+    def test_configuration_defaults_and_rejects_negative_gains(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "test.json"
 
@@ -35,8 +35,9 @@ class LongitudinalControlTests(TestCase):
                 path.write_text(json.dumps({"controller": {"pure_pursuit": settings}}), encoding="utf-8")
                 return load_config(path).controller.pure_pursuit
 
-            self.assertIsNone(parse({"throttle": 0.3}).speed_control)
-            self.assertEqual(parse({"throttle": 0.3, "speed_control": None}).throttle, 0.3)
+            self.assertEqual(parse({}).speed_control, ProportionalSpeedConfig(5, 0.2, 0.1))
+            with self.assertRaisesRegex(ValueError, "speed_control"):
+                parse({"speed_control": None})
             self.assertEqual(parse({"speed_control": {}}).speed_control, ProportionalSpeedConfig(5, 0.2, 0.1))
             with self.assertRaisesRegex(ValueError, "speed_control.kp_brake"):
                 parse({"speed_control": {"kp_brake": -1}})

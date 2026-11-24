@@ -10,12 +10,15 @@ from zipfile import ZipFile
 import numpy as np
 
 from communication.messages import CommandSample, decode_state, decode_telemetry, encode_state
-from controllers import ConstantCommandGenerator, VehicleCommand
-from main import fmu_file, state_variables
+from configuration import SimulationConfig
+from controllers import BaseController, VehicleCommand
 from simulator.simulation_engine import SimulationEngine, VehicleState
+from simulator.vehicle_run import state_variables
 from visualization.dynamics import acceleration_g, engine_rpm, pedal_percent, speed_kmh, steering_rotation, vehicle_outline
 from visualization.telemetry_buffer import TelemetryBuffer, TelemetryStatus
 
+
+fmu_file = SimulationConfig().fmu_path
 
 SIGNALS = {
     "position_x": ("totalMass.r_cm_0[1]", "m"),
@@ -58,8 +61,11 @@ class DynamicsTests(TestCase):
                 self.assertEqual(variable.get("unit") or declared_type.get("unit"), unit)
 
     def make_engine(self, fmu, callback, controller=None):
+        if controller is None:
+            controller = Mock(spec=BaseController)
+            controller.compute.return_value = VehicleCommand(0.6, 0.3, -0.2)
         return SimulationEngine(
-            fmu, controller or ConstantCommandGenerator(throttle=0.6, brake=0.3, steering=-0.2),
+            fmu, controller,
             dt_fmu=0.001, dt_controller=0.002, state_variables=state_variables,
             output_names=(state_variables["longitudinal_velocity"],),
             dt_telemetry=0.001, telemetry_callback=callback,
