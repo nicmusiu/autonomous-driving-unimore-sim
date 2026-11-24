@@ -1,0 +1,21 @@
+{
+  "simulation": {
+    "fmu_path": "../SportsCarUnimore.fmu",
+    "duration": 10.0,
+    "fmu_step": 0.001,
+    "real_time": true
+  },
+  "initial_pose": null,
+  "controller": {
+    "type": "constant",
+    "mode": "remote",
+    "period": 0.020,
+    "endpoint": "tcp://127.0.0.1:5555",
+    "connection_timeout_ms": 2000,
+    "response_timeout_ms": 2000,
+    "constant": {"throttle": 1.0, "brake": 0.0, "steering": 0.0},
+    "sine": {"throttle": 0.4, "brake": 0.0, "amplitude": 2.0, "frequency": 0.1, "phase": 0.0, "offset": 0.0}
+  },
+  "telemetry": {"enabled": false, "period": 0.020, "endpoint": "tcp://127.0.0.1:5556"},
+  "gui": {"refresh_rate": 30.0, "history_size": 2000, "stale_after": 1.0}
+}

@@ -17,7 +17,7 @@ _FMI_TYPES = {
 class FMUWrapper:
     """Manage one FMI 2.0 Co-Simulation instance and its communication time."""
 
-    def __init__(self, fmu_file):
+    def __init__(self, fmu_file, *, initial_parameters=None):
         self._fmu_file = str(fmu_file)
         self._description = read_model_description(self._fmu_file)
         if self._description.fmiVersion != "2.0" or self._description.coSimulation is None:
@@ -27,6 +27,7 @@ class FMUWrapper:
         self._fmu = None
         self._initialized = False
         self._time = None
+        self._initial_parameters = dict(initial_parameters or {})
 
     def initialize(self, start_time, stop_time):
         if self._directory is not None:
@@ -44,6 +45,7 @@ class FMUWrapper:
             fmu.instantiate()
             self._fmu = fmu
             fmu.setupExperiment(startTime=start_time, stopTime=stop_time)
+            self._set_initial_parameters()
             fmu.enterInitializationMode()
             fmu.exitInitializationMode()
             self._time = start_time
@@ -53,7 +55,28 @@ class FMUWrapper:
                 self.close()
             except Exception as cleanup_error:
                 error.add_note(f"FMU cleanup also failed: {cleanup_error}")
+            if self._initial_parameters and isinstance(error, Exception):
+                raise RuntimeError(f"FMU initialization with configured parameters failed: {error}") from error
             raise
+
+    def _set_initial_parameters(self):
+        groups = {}
+        for name, value in self._initial_parameters.items():
+            variable, suffix, convert = self._variable_access(name)
+            if (
+                variable.causality != "parameter"
+                or variable.variability not in ("fixed", "tunable")
+                or variable.initial not in (None, "exact", "approx")
+            ):
+                raise ValueError(f"FMU variable is not a writable initialization parameter: {name}")
+            valid_type = type(value) is convert or (convert is float and type(value) is int)
+            if not valid_type or (convert is float and not isfinite(value)):
+                raise ValueError(f"FMU initialization parameter {name} requires a valid {variable.type} value")
+            references, values = groups.setdefault(suffix, ([], []))
+            references.append(variable.valueReference)
+            values.append(convert(value))
+        for suffix, (references, values) in groups.items():
+            getattr(self._fmu, f"set{suffix}")(references, values)
 
     def _require_initialized(self):
         if not self._initialized:

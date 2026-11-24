@@ -1,6 +1,5 @@
-from pathlib import Path
-
 import numpy as np
+from configuration import ControllerConfig, PlanarPose, SimulationConfig
 from controllers import ConstantCommandGenerator
 from simulator import FMUWrapper
 from simulator.simulation_engine import SimulationEngine
@@ -8,12 +7,12 @@ from simulator.simulation_engine import SimulationEngine
 # -----------------------------
 # Configuration
 # -----------------------------
-fmu_file = Path(__file__).with_name("SportsCarUnimore.fmu")
+fmu_file = SimulationConfig().fmu_path
 
 start_time = 0.0
-stop_time = 10.0
-dt = 0.001
-dt_controller = 0.020
+stop_time = SimulationConfig().duration
+dt = SimulationConfig().fmu_step
+dt_controller = ControllerConfig().period
 
 
 # -----------------------------
@@ -29,27 +28,51 @@ output_groups = {
     "Event Counter": ["EventCounter"],
 }
 output_names = [name for group in output_groups.values() for name in group]
+state_variables = {
+    "longitudinal_velocity": output_groups["Vehicle speed"][0],
+    "engine_speed": output_groups["Engine speed"][0],
+    "current_gear": output_groups["Current gear"][0],
+    "wheel_angular_velocities": output_groups["Wheel speeds"],
+    "position_x": "totalMass.r_cm_0[1]",
+    "position_y": "totalMass.r_cm_0[2]",
+    "yaw_matrix": ("vehicle.motion.chassisFrame.R.T[1,1]", "vehicle.motion.chassisFrame.R.T[1,2]"),
+    "lateral_velocity": "vehicle.body.sensors.velocitySensor.v[2]",
+    "yaw_rate": "vehicle.motion.chassisFrame.R.w[3]",
+    "longitudinal_acceleration": "vehicle.body.sensors.accelerationSensor.a[1]",
+    "lateral_acceleration": "vehicle.body.sensors.accelerationSensor.a[2]",
+}
 
 # -----------------------------
 # Run simulation
 # -----------------------------
-def run_benchmark(controller, csv_file="simulation_results.csv", *, telemetry_callback=None, dt_telemetry=None):
+def planar_initial_parameters(pose: PlanarPose | None):
+    """Map the chassis pose for the supplied flat, ground-aligned road."""
+    if pose is None:
+        return None
+    return {
+        "vehicle.s_start": float(pose.x),
+        "vehicle.w_start": float(pose.y),
+        "vehicle.motion.yaw_start": float(pose.yaw),
+    }
+
+
+def run_benchmark(
+    controller, csv_file="simulation_results.csv", *, telemetry_callback=None, dt_telemetry=None,
+    real_time=False, archive=fmu_file, duration=stop_time, fmu_step=dt,
+    controller_period=dt_controller, initial_pose=None,
+):
     engine = SimulationEngine(
-        FMUWrapper(fmu_file),
+        FMUWrapper(archive, initial_parameters=planar_initial_parameters(initial_pose)),
         controller,
-        dt_fmu=dt,
-        dt_controller=dt_controller,
-        state_variables={
-            "longitudinal_velocity": output_groups["Vehicle speed"][0],
-            "engine_speed": output_groups["Engine speed"][0],
-            "current_gear": output_groups["Current gear"][0],
-            "wheel_angular_velocities": output_groups["Wheel speeds"],
-        },
+        dt_fmu=fmu_step,
+        dt_controller=controller_period,
+        state_variables=state_variables,
         output_names=output_names,
         telemetry_callback=telemetry_callback,
         dt_telemetry=dt_telemetry,
+        real_time=real_time,
     )
-    result = engine.run(start_time, stop_time)
+    result = engine.run(start_time, start_time + duration)
     tat_ms = result.tat_ms
     total_loop_time_s = result.total_loop_time_s
     n_steps = len(result.time_s)
@@ -66,7 +89,7 @@ def run_benchmark(controller, csv_file="simulation_results.csv", *, telemetry_ca
     # Print statistics
     # -----------------------------
     total_step_time_s = np.sum(tat_ms) / 1e3
-    simulated_time_s = n_steps * dt
+    simulated_time_s = n_steps * fmu_step
     print("\nFMU doStep timing")
     print(f"Simulation time : {simulated_time_s:.3f} s")
     print(f"Steps           : {n_steps}")
@@ -74,7 +97,7 @@ def run_benchmark(controller, csv_file="simulation_results.csv", *, telemetry_ca
     print(f"Min TAT         : {np.min(tat_ms):.3f} ms")
     print(f"Max TAT         : {np.max(tat_ms):.3f} ms")
     print(f"Total doStep TAT: {total_step_time_s:.3f} s")
-    print(f"Step size       : {dt * 1e3:.3f} ms")
+    print(f"Step size       : {fmu_step * 1e3:.3f} ms")
     print(f"RT factor       : {simulated_time_s / total_step_time_s:.3f}x")
 
     print("\nSimulation loop timing")

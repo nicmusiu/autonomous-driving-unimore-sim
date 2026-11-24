@@ -6,8 +6,11 @@ A Python framework for running a vehicle model exported as a Functional Mock-up 
 
 - FMI 2.0 Co-Simulation with typed variable access and batched reads.
 - Fixed-step simulation with a configurable controller period and zero-order command hold.
+- Shared JSON configuration for simulator, controller, and GUI launchers, including optional planar initialization for the supplied road.
+- Optional wall-clock pacing for simulations that need to run at approximately real-time speed.
 - Local constant and sinusoidal steering command generators. The benchmark uses constant full throttle, zero braking, and zero steering.
 - Synchronous ZeroMQ controller requests over TCP and optional best-effort telemetry on a separate TCP endpoint.
+- A read-only desktop vehicle dynamics monitor with a global XY trajectory, heading, speed and RPM plots, applied driver inputs, and sample freshness status.
 - CSV benchmark output, separate FMU step and simulation loop timing, and two Matplotlib figures in the local entry point.
 
 ## Installation
@@ -22,6 +25,8 @@ python -m pip install -e ".[dev]"
 
 [`pyproject.toml`](pyproject.toml) pins the four direct runtime dependencies used by the benchmark and ZeroMQ entry points. The `dev` extra currently adds no packages because testing uses the Python standard library. Transitive dependencies are resolved by pip.
 
+For the optional desktop monitor, install `python -m pip install -e ".[gui]"` in the same environment. Its PySide6 and pyqtgraph dependencies are unnecessary for the benchmark or headless tests.
+
 ## Run
 
 | Entry point | Purpose |
@@ -30,6 +35,7 @@ python -m pip install -e ".[dev]"
 | `python run_controller.py` | Host the constant command generator on `tcp://127.0.0.1:5555` by default. |
 | `python run_simulator.py` | Run the same benchmark with a remote controller and write CSV output. |
 | `python run_telemetry.py` | Print telemetry from `tcp://127.0.0.1:5556` by default. Publishing is enabled separately on the simulator. |
+| `python run_gui.py` | Open the desktop telemetry monitor on the same telemetry endpoint. The monitor can run without access to the FMU archive. |
 
 The benchmark simulates 10 seconds with a 1 ms FMU step and a 20 ms controller period. See [Getting started](docs/getting_started.md) for headless execution, separate-terminal instructions, and telemetry options.
 
@@ -48,9 +54,10 @@ The suite uses the standard library's `unittest`, mocked FMU instances, and loca
 | [`simulator/`](simulator/) | FMU lifecycle, state sampling, and simulation scheduling |
 | [`controllers/`](controllers/) | Command data and local controller implementations |
 | [`communication/`](communication/) | JSON messages, remote control, and telemetry transport |
+| [`visualization/`](visualization/) | Desktop dashboard and display-independent telemetry history |
 | [`tests/`](tests/) | Controller, wrapper, scheduler, and communication tests |
 | [`docs/`](docs/) | [Architecture](docs/architecture.md), [getting started](docs/getting_started.md), and [FMU integration](docs/fmu_integration.md) |
 
 ## Milestone scope
 
-This repository currently implements fixed-grid simulation with a single vehicle FMU, a command generator, and optional remote control and telemetry. Real-time pacing, a live GUI, and FMI Model Exchange or FMI 3.0 support are outside this milestone. No implementation timetable is specified for those items.
+This repository currently implements fixed-grid simulation with a single vehicle FMU, a command generator, optional remote control and telemetry, and a read-only desktop monitor. Simulation controls from the GUI and FMI Model Exchange or FMI 3.0 support are outside this milestone.

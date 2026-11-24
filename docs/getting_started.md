@@ -32,6 +32,8 @@ In the first terminal, start the controller server and wait for its listening me
 python run_controller.py
 ```
 
+The default is `--controller constant`, which applies full throttle, zero brake, and zero steering. Run `python run_controller.py --controller sine` to use throttle 0.4, zero brake, and sinusoidal steering-wheel angle with a 2.0 rad amplitude and a 0.1 Hz frequency. Phase and offset are zero. The CLI regression test now matches these existing sine settings.
+
 In a second terminal, launch the simulator.
 
 ```sh
@@ -41,7 +43,9 @@ python run_simulator.py --csv results/remote.csv
 
 The default controller endpoint is `tcp://127.0.0.1:5555`. Pass the same `--endpoint` to both scripts if you change the loopback port. The simulator accepts `--connection-timeout-ms` and `--response-timeout-ms`, each defaulting to 2000 ms. A failed request aborts the simulation and exits with an error. The remote entry point writes CSV and prints timing statistics without opening plot windows.
 
-The local and remote benchmarks use the same initial conditions and constant commands. Compare the vehicle signals and timestamps when checking trajectory equivalence. The `tat_ms` and FMU `CPUtime` columns are timing measurements and can vary between runs.
+With the default controller, the local and remote benchmarks use the same initial conditions and constant commands. Compare the vehicle signals and timestamps when checking trajectory equivalence. The `tat_ms` and FMU `CPUtime` columns are timing measurements and can vary between runs.
+
+Add `--real-time` to pace the remote benchmark. A 10-second run takes about 10 seconds if the FMU and controller can keep up. The engine continues immediately after an overrun and still executes every FMU step. In Python, pass `real_time=True` to `SimulationEngine` or `main.run_benchmark()` to pace a local run. Both interfaces run as fast as possible by default.
 
 ## Subscribe to telemetry
 
@@ -62,10 +66,51 @@ The subscriber prints simulation time, longitudinal speed, engine speed, and gea
 
 The controller server and telemetry subscriber stay open after the run. Use Ctrl+C to stop them. Both channels use plain TCP and default to loopback addresses.
 
+## Monitor telemetry on the desktop
+
+```sh
+python -m pip install -e ".[gui]"
+python run_gui.py
+```
+
+Run the simulator with telemetry enabled as shown above. The dashboard subscribes to `tcp://127.0.0.1:5556` by default. Use `--endpoint tcp://127.0.0.1:5557` if the simulator publishes on port 5557.
+
+The Vehicle Dynamics Monitor shows a global XY trajectory and a vehicle marker anchored at the center of mass, plus position and heading readouts. It displays the latest speed, engine RPM, gear, wheel speeds, lateral velocity, yaw rate, and accelerations, with speed and RPM plotted against simulation time. A read-only driver panel shows the throttle and brake percentages and the applied steering-wheel angle. It refreshes at approximately 30 FPS and retains up to 2,000 received samples by default. Use `--history-size` to change the limit and `--stale-after` to change the freshness threshold in wall-clock seconds from its default of 1.0. Run the simulator with `--real-time` to watch a 10-second run at approximately wall-clock speed.
+
+You can open the monitor before or after the simulator. It shows **Waiting for telemetry** until it receives a sample, **Receiving telemetry** while samples are recent, and **No recent telemetry** after the freshness threshold. The last values and plots remain visible when old. The status indicates sample age only. A late subscriber has no replay of earlier samples, and a finished or paused simulation can also produce no recent telemetry.
+
+For a headless launch check on Linux, use `QT_QPA_PLATFORM=offscreen python run_gui.py`. Offscreen mode runs the event loop without displaying a desktop window.
+
+## Use one JSON file for all launchers
+
+In separate terminals, run the controller, the GUI if desired, and then the simulator.
+
+```sh
+python run_controller.py --config config/default.json
+python run_gui.py --config config/default.json
+python run_simulator.py --config config/default.json
+```
+
+The [example configuration](../config/default.json) preserves the default run settings. Telemetry is disabled by default. Set `telemetry.enabled` to `true` or pass `--telemetry` to the simulator to feed the GUI. With `controller.mode` set to `local`, the simulator constructs the selected controller itself and the separate controller process is optional.
+
+Explicit CLI options take precedence over JSON, followed by built-in defaults. With no `--config`, the launchers use the built-in defaults. `--real-time` and `--no-real-time` explicitly control pacing. `--telemetry` and `--no-telemetry` explicitly control publishing. Supplying the existing `--telemetry-endpoint` flag also enables publishing unless `--no-telemetry` is supplied. JSON paths are resolved relative to the JSON file. A relative CLI `--csv` path is relative to the working directory.
+
+| Section | Fields and defaults |
+| --- | --- |
+| `simulation` | `fmu_path` defaults to `SportsCarUnimore.fmu` beside the simulator code. `duration` defaults to 10 s, `fmu_step` to 0.001 s, `real_time` to false, and `csv` to `simulation_results.csv` in the working directory. |
+| `initial_pose` | Optional `x` and `y` in metres and `yaw` in radians. Omit the section or set it to `null` to preserve FMU defaults. Within a supplied object, unspecified coordinates default to zero. |
+| `controller` | `type` defaults to `constant`, `mode` to `remote`, `period` to 0.020 s, `endpoint` to `tcp://127.0.0.1:5555`, and `connection_timeout_ms` and `response_timeout_ms` to 2000 each. |
+| `controller.constant` | `throttle` defaults to 1.0, `brake` to 0.0, and `steering` to 0 rad. |
+| `controller.sine` | `throttle` defaults to 0.4, `brake` to 0.0, `amplitude` to 2.0 rad, `frequency` to 0.1 Hz, and `phase` and `offset` to 0 rad. |
+| `telemetry` | `enabled` defaults to false, `period` to 0.020 s, and `endpoint` to `tcp://127.0.0.1:5556`. The GUI subscribes to the address independently of publisher enablement. |
+| `gui` | `refresh_rate` defaults to 30 Hz, `history_size` to 2000 samples, and `stale_after` to 1 wall-clock second. |
+
+The simulator checks that the duration, controller period, and enabled telemetry period are positive integer multiples of the FMU step. Unknown fields and invalid types are reported by name. The controller server uses the controller selection and listen endpoint. The GUI uses the telemetry endpoint and display settings. See [FMU integration](fmu_integration.md#optional-planar-initialization) for the pose convention.
+
 ## Run the tests
 
 ```sh
 python -B -m unittest discover -s tests -v
 ```
 
-The 26 tests cover command generation, typed FMI access and cleanup with mocks, multirate scheduling and state timing, JSON messages, controller timeouts, and telemetry with and without subscribers. The loopback tests use the installed ZeroMQ dependency. The suite runs without the vehicle archive or Dymola and Claytex licenses. Run the benchmarks above to exercise the actual FMU.
+The tests cover command generation, typed FMI access and cleanup with mocks, multirate scheduling and state timing, JSON messages, controller timeouts, and telemetry transport and buffering. The loopback tests use the installed ZeroMQ dependency. The suite runs without a display, the vehicle archive, or Dymola and Claytex licenses. Run the benchmarks above to exercise the actual FMU.

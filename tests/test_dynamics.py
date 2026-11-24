@@ -1,0 +1,183 @@
+from dataclasses import replace
+from importlib.util import find_spec
+from math import pi, tau
+import os
+from unittest import TestCase, skipUnless
+from unittest.mock import Mock
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+import numpy as np
+
+from communication.messages import CommandSample, decode_state, decode_telemetry, encode_state
+from controllers import ConstantCommandGenerator, VehicleCommand
+from main import fmu_file, state_variables
+from simulator.simulation_engine import SimulationEngine, VehicleState
+from visualization.dynamics import acceleration_g, engine_rpm, pedal_percent, speed_kmh, steering_rotation, vehicle_outline
+from visualization.telemetry_buffer import TelemetryBuffer, TelemetryStatus
+
+
+SIGNALS = {
+    "position_x": ("totalMass.r_cm_0[1]", "m"),
+    "position_y": ("totalMass.r_cm_0[2]", "m"),
+    "longitudinal_velocity": ("vehicle.body.sensors.velocitySensor.v[1]", "m/s"),
+    "lateral_velocity": ("vehicle.body.sensors.velocitySensor.v[2]", "m/s"),
+    "yaw_rate": ("vehicle.motion.chassisFrame.R.w[3]", "rad/s"),
+    "longitudinal_acceleration": ("vehicle.body.sensors.accelerationSensor.a[1]", "m/s2"),
+    "lateral_acceleration": ("vehicle.body.sensors.accelerationSensor.a[2]", "m/s2"),
+    "current_gear": ("controlBus.transmissionControlBus.currentGear", None),
+}
+MATRIX = ("vehicle.motion.chassisFrame.R.T[1,1]", "vehicle.motion.chassisFrame.R.T[1,2]")
+
+
+class DynamicsTests(TestCase):
+    def test_exact_fmu_signal_names(self):
+        self.assertEqual({field: state_variables[field] for field in SIGNALS},
+                         {field: name for field, (name, _) in SIGNALS.items()})
+        self.assertEqual(state_variables["yaw_matrix"], MATRIX)
+
+    @skipUnless(fmu_file.is_file(), "Local vehicle FMU is unavailable")
+    def test_local_fmu_metadata(self):
+        with ZipFile(fmu_file) as archive:
+            description = ElementTree.fromstring(archive.read("modelDescription.xml"))
+        variables = {node.get("name"): node[0] for node in description.findall("ModelVariables/ScalarVariable")}
+        types = {node.get("name"): node[0] for node in description.findall("TypeDefinitions/SimpleType")}
+        for name, unit in [*SIGNALS.values(), *((name, None) for name in MATRIX)]:
+            with self.subTest(name=name):
+                variable = variables[name]
+                self.assertEqual(variable.tag, "Integer" if name == state_variables["current_gear"] else "Real")
+                declared_type = types.get(variable.get("declaredType"), {})
+                self.assertEqual(variable.get("unit") or declared_type.get("unit"), unit)
+
+    def make_engine(self, fmu, callback, controller=None):
+        return SimulationEngine(
+            fmu, controller or ConstantCommandGenerator(throttle=0.6, brake=0.3, steering=-0.2),
+            dt_fmu=0.001, dt_controller=0.002, state_variables=state_variables,
+            output_names=(state_variables["longitudinal_velocity"],),
+            dt_telemetry=0.001, telemetry_callback=callback,
+        )
+
+    def test_yaw_extraction_pose_and_held_commands(self):
+        for matrix, expected, front in [
+            ((1, 0), 0.0, (12.3, 11)),
+            ((0, 1), pi / 2, (10, 13.3)),
+            ((0, -1), -pi / 2, (10, 8.7)),
+        ]:
+            with self.subTest(yaw=expected):
+                fmu = Mock()
+                values = {
+                    name: index for index, (name, _) in enumerate(SIGNALS.values(), start=10)
+                }
+                values.update(zip(MATRIX, matrix, strict=True))
+                values.update(dict.fromkeys([state_variables["engine_speed"], *state_variables["wheel_angular_velocities"]], 1))
+                fmu.get_outputs.side_effect = lambda names: {name: values[name] for name in names}
+                fmu.step.return_value = 0.2
+                telemetry = []
+                controller = Mock()
+                first, second = VehicleCommand(0.6, 0.3, -0.2), VehicleCommand(0.8, 0, 0.4)
+                controller.compute.side_effect = [first, second]
+                engine = self.make_engine(
+                    fmu, lambda state: telemetry.append((state, fmu.set_inputs.call_count)), controller
+                )
+                engine.run(0.0, 0.003)
+                self.assertEqual([state.sim_time for state, _ in telemetry], [0, .001, .002, .003])
+                self.assertEqual([state.applied_command for state, _ in telemetry], [first, first, second, second])
+                self.assertEqual([writes for _, writes in telemetry], [1, 2, 3, 3])
+                state = telemetry[0][0]
+                for field, (name, _) in SIGNALS.items():
+                    self.assertEqual(getattr(state, field), values[name])
+                self.assertEqual(state.yaw, expected)
+                np.testing.assert_allclose(vehicle_outline(state.position_x, state.position_y, state.yaw)[0],
+                                           front)
+                self.assertNotIn(state_variables["longitudinal_velocity"], fmu.get_outputs.call_args_list[2].args[0])
+
+    def test_missing_signal_surfaces_error_and_closes_fmu(self):
+        fmu = Mock()
+        fmu.get_outputs.side_effect = ValueError(f"Unknown FMU variable: {MATRIX[1]}")
+        with self.assertRaisesRegex(ValueError, r"R\.T\[1,2\]"):
+            self.make_engine(fmu, Mock()).run(0.0, 0.003)
+        fmu.step.assert_not_called()
+        fmu.close.assert_called_once()
+
+    def test_extended_wire_round_trip_and_legacy_state(self):
+        legacy = VehicleState(0, 10, tau, 2, (1, 2, 3, 4))
+        self.assertEqual(decode_state(encode_state(legacy)), legacy)
+        self.assertIsNone(decode_telemetry(encode_state(legacy)).applied_command)
+        state = replace(legacy, position_x=1, position_y=2, yaw=-1, lateral_velocity=2, yaw_rate=0.3,
+                        longitudinal_acceleration=4, lateral_acceleration=-5,
+                        applied_command=VehicleCommand(0.75, 0.25, 4))
+        wire = encode_state(state)
+        self.assertEqual(decode_state(wire), state)
+        sample = decode_telemetry(wire)
+        self.assertEqual(sample.applied_command, CommandSample(0.75, 0.25, 4))
+        self.assertEqual(sample.yaw, -1)
+        self.assertIsNone(decode_telemetry(encode_state(replace(state, position_x=float("nan")))).position_x)
+
+    def test_display_conversions_and_bounded_pose_history(self):
+        self.assertEqual(speed_kmh(10), 36)
+        self.assertAlmostEqual(engine_rpm(10 * tau), 600)
+        self.assertEqual(acceleration_g(-9.80665), -1)
+        self.assertEqual(pedal_percent(0.25), 25)
+        self.assertAlmostEqual(steering_rotation(3 * pi / 2), -270)
+        self.assertAlmostEqual(steering_rotation(-3 * pi / 2), 270)
+        history = TelemetryBuffer(capacity=2)
+        state = VehicleState(0, 0, 0, 1, (0, 0, 0, 0))
+        for index in range(3):
+            history.append(decode_telemetry(encode_state(replace(state, position_x=index))), index)
+        self.assertEqual([sample.position_x for sample in history.samples], [1, 2])
+        self.assertEqual(history.status(3), TelemetryStatus.STALE)
+
+    @skipUnless(find_spec("PySide6") and find_spec("pyqtgraph"), "Optional GUI dependencies are unavailable")
+    def test_dashboard_offscreen_pose_pedals_and_legacy_samples(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QPointF
+        from PySide6.QtWidgets import QApplication
+        from visualization.dashboard import TelemetryDashboard
+
+        app = QApplication.instance() or QApplication([])
+        legacy = VehicleState(0, 10, 10 * tau, 2, (1, 2, 3, 4))
+        state = replace(
+            legacy, sim_time=1, position_x=10, position_y=20, yaw=pi / 2,
+            lateral_velocity=2, yaw_rate=-pi / 2, longitudinal_acceleration=9.80665,
+            lateral_acceleration=-9.80665, applied_command=VehicleCommand(0.75, 0.25, 3 * pi / 2),
+        )
+        subscriber = Mock()
+        subscriber.receive_sample.side_effect = [
+            decode_telemetry(encode_state(sample)) if sample else None
+            for sample in (legacy, None, state, None, legacy, None)
+        ]
+        window = TelemetryDashboard(subscriber, TelemetryBuffer(capacity=2))
+        window._timer.stop()
+        window.show()
+        try:
+            app.processEvents()
+            window._refresh()
+            self.assertIsNone(window._marker.getData()[0])
+            self.assertEqual(window._driver_inputs.angle.text(), "—")
+            window._refresh()
+            x, y = window._marker.getData()
+            np.testing.assert_allclose((x[0], y[0]), (10, 22.3))
+            view = window._pose_plot.getViewBox()
+            self.assertLess(view.mapViewToScene(QPointF(x[0], y[0])).y(),
+                            view.mapViewToScene(QPointF(10, 20)).y())
+            self.assertEqual(window._driver_inputs._throttle[0].value(), 75)
+            self.assertEqual(window._driver_inputs._brake[0].value(), 25)
+            self.assertEqual(window._driver_inputs.angle.text(), "+270.0°")
+            wheel = window._driver_inputs.wheel
+            wheel_image = wheel.grab().toImage()
+            scale = min(wheel_image.width(), wheel_image.height()) / 108
+            top_marker = wheel_image.pixelColor(
+                round(wheel_image.width() / 2 + 42 * scale), wheel_image.height() // 2
+            )
+            self.assertEqual(top_marker.name(), "#63c9f1")
+            self.assertEqual([label.text() for label in window._dynamics_values], ["2.00", "-90.00", "1.00", "-1.00"])
+            self.assertEqual(window._speed_value.text(), "36.0")
+            self.assertEqual(window._rpm_value.text(), "600")
+            self.assertEqual(len(window._wheel_values), 4)
+            self.assertEqual(len(window._speed_curve.getData()[0]), 2)
+            self.assertEqual(len(window._rpm_curve.getData()[0]), 2)
+            app.processEvents()
+            window._refresh()
+            self.assertIsNone(window._marker.getData()[0])
+        finally:
+            window.close()

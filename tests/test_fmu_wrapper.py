@@ -17,6 +17,13 @@ class FMUWrapperTests(TestCase):
         variables.append(
             SimpleNamespace(name="speed", type="Real", valueReference=6, causality="local")
         )
+        for index, name in enumerate(
+            ("vehicle.s_start", "vehicle.w_start", "vehicle.motion.yaw_start"), start=11
+        ):
+            variables.append(SimpleNamespace(
+                name=name, type="Real", valueReference=index, causality="parameter",
+                variability="fixed", initial=None,
+            ))
         description = SimpleNamespace(
             fmiVersion="2.0",
             guid="guid",
@@ -129,3 +136,31 @@ class FMUWrapperTests(TestCase):
         self.fmu.terminate.assert_called_once()
         self.fmu.freeInstance.assert_called_once()
         self.assertFalse(Path(self.extract.call_args.kwargs["unzipdir"]).exists())
+
+    def test_optional_pose_is_written_after_setup_before_entering_initialization(self):
+        from configuration import PlanarPose
+        from main import planar_initial_parameters
+
+        pose = PlanarPose(100, 20, 0.5)
+        wrapper = FMUWrapper("test.fmu", initial_parameters=planar_initial_parameters(pose))
+        self.addCleanup(wrapper.close)
+        wrapper.initialize(0.0, 1.0)
+        self.assertEqual(self.fmu.mock_calls, [
+            call.instantiate(), call.setupExperiment(startTime=0.0, stopTime=1.0),
+            call.setReal([11, 12, 13], [100.0, 20.0, 0.5]),
+            call.enterInitializationMode(), call.exitInitializationMode(),
+        ])
+
+    def test_invalid_initialization_fields_fail_without_partial_writes(self):
+        for name, value, message in (
+            ("missing", 1.0, "not found: missing"),
+            ("Real", 1.0, "not a writable initialization parameter"),
+            ("vehicle.w_start", True, "requires a valid Real"),
+        ):
+            with self.subTest(name=name):
+                wrapper = FMUWrapper("test.fmu", initial_parameters={"vehicle.s_start": 1.0, name: value})
+                with self.assertRaisesRegex(RuntimeError, message):
+                    wrapper.initialize(0.0, 1.0)
+                self.fmu.setReal.assert_not_called()
+                self.fmu.enterInitializationMode.assert_not_called()
+                self.fmu.freeInstance.assert_called()

@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+import argparse
+
+from zmq import ZMQError
+
+from communication.telemetry_subscriber import TelemetrySubscriber
+from configuration import load_config, override
+from visualization.telemetry_buffer import TelemetryBuffer
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Monitor vehicle telemetry in a desktop dashboard.")
+    parser.add_argument("--config", help="Path to shared JSON configuration")
+    parser.add_argument("--endpoint", help="Telemetry TCP endpoint")
+    parser.add_argument("--history-size", type=int, help="Maximum samples retained for plots")
+    parser.add_argument("--stale-after", type=float, help="Seconds without a sample before marking it stale")
+    args = parser.parse_args()
+
+    try:
+        config = load_config(args.config)
+        gui = override(config.gui, history_size=args.history_size, stale_after=args.stale_after)
+        telemetry = override(config.telemetry, endpoint=args.endpoint)
+        history = TelemetryBuffer(gui.history_size, gui.stale_after)
+        from PySide6.QtWidgets import QApplication
+        from visualization.dashboard import TelemetryDashboard
+    except ValueError as error:
+        parser.error(str(error))
+    except ModuleNotFoundError as error:
+        if error.name in {"PySide6", "pyqtgraph"}:
+            parser.error('Install GUI dependencies with python -m pip install -e ".[gui]"')
+        raise
+
+    app = QApplication([])
+    try:
+        with TelemetrySubscriber(telemetry.endpoint) as subscriber:
+            window = TelemetryDashboard(subscriber, history, refresh_rate=gui.refresh_rate)
+            window.show()
+            return app.exec()
+    except (ValueError, ZMQError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

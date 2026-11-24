@@ -1,5 +1,5 @@
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
@@ -114,6 +114,60 @@ class SimulationEngineTests(TestCase):
             self.make_engine(dt_telemetry=0.002)
         with self.assertRaisesRegex(ValueError, "together"):
             self.make_engine(telemetry_callback=Mock())
+
+    def test_default_mode_never_sleeps(self):
+        self.fmu.get_outputs.side_effect = lambda names: dict.fromkeys(names, 0)
+        self.fmu.step.return_value = 0.25
+        self.controller.compute.return_value = VehicleCommand(1.0, 0.0, 0.0)
+
+        with (
+            patch("simulator.simulation_engine.perf_counter", side_effect=[10.0, 10.0005]),
+            patch("simulator.simulation_engine.sleep") as wait,
+        ):
+            result = self.make_engine().run(0.0, 0.003)
+
+        wait.assert_not_called()
+        self.assertEqual(self.fmu.step.call_args_list, [call(0.001)] * 3)
+        self.assertAlmostEqual(result.total_loop_time_s, 0.0005)
+
+    def test_real_time_uses_absolute_deadlines_and_preserves_sampling_times(self):
+        telemetry = Mock()
+        self.fmu.get_outputs.side_effect = lambda names: dict.fromkeys(names, self.fmu.step.call_count)
+        self.fmu.step.return_value = 0.25
+        self.controller.compute.return_value = VehicleCommand(1.0, 0.0, 0.0)
+        elapsed = [10.0, 10.0002, 10.0014, 10.0027, 10.003]
+
+        with (
+            patch("simulator.simulation_engine.perf_counter", side_effect=elapsed),
+            patch("simulator.simulation_engine.sleep") as wait,
+        ):
+            result = self.make_engine(
+                dt_controller=0.002, real_time=True,
+                telemetry_callback=telemetry, dt_telemetry=0.001,
+            ).run(1.0, 1.003)
+
+        np.testing.assert_allclose([item.args[0] for item in wait.call_args_list], [0.0008, 0.0006, 0.0003])
+        self.assertEqual(self.fmu.step.call_args_list, [call(0.001)] * 3)
+        self.assertEqual([item.args[0] for item in self.controller.compute.call_args_list], [1.0, 1.002])
+        self.assertEqual([item.args[0].sim_time for item in telemetry.call_args_list], [1.0, 1.001, 1.002, 1.003])
+        np.testing.assert_array_equal(result.tat_ms, [0.25, 0.25, 0.25])
+        self.assertAlmostEqual(result.total_loop_time_s, 0.003)
+
+    def test_real_time_overrun_skips_sleep_and_catches_up_without_skipping_steps(self):
+        self.fmu.get_outputs.side_effect = lambda names: dict.fromkeys(names, 0)
+        self.fmu.step.return_value = 0.25
+        self.controller.compute.return_value = VehicleCommand(1.0, 0.0, 0.0)
+        elapsed = [10.0, 10.0022, 10.0024, 10.0026, 10.003]
+
+        with (
+            patch("simulator.simulation_engine.perf_counter", side_effect=elapsed),
+            patch("simulator.simulation_engine.sleep") as wait,
+        ):
+            self.make_engine(real_time=True).run(0.0, 0.003)
+
+        wait.assert_called_once()
+        self.assertAlmostEqual(wait.call_args.args[0], 0.0004)
+        self.assertEqual(self.fmu.step.call_args_list, [call(0.001)] * 3)
 
     def test_closes_fmu_after_initialization_failure(self):
         self.fmu.initialize.side_effect = RuntimeError("initialization failed")

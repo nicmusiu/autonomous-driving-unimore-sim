@@ -1,47 +1,64 @@
 #!/usr/bin/env python3
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack
+from pathlib import Path
 
 from zmq import ZMQError
 
-from communication.remote_controller import ControllerCommunicationError, RemoteController
+from communication.remote_controller import RemoteController
 from communication.telemetry_publisher import TelemetryPublisher
+from configuration import load_config, override
+from controllers.factory import make_controller
 from main import run_benchmark
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the FMU benchmark with a remote controller.")
-    parser.add_argument("--endpoint", default="tcp://127.0.0.1:5555")
-    parser.add_argument("--connection-timeout-ms", type=int, default=2000)
-    parser.add_argument("--response-timeout-ms", type=int, default=2000)
-    parser.add_argument("--csv", default="simulation_results.csv")
+    parser = argparse.ArgumentParser(description="Run the FMU benchmark.")
+    parser.add_argument("--config", help="Path to shared JSON configuration")
+    parser.add_argument("--endpoint")
+    parser.add_argument("--connection-timeout-ms", type=int)
+    parser.add_argument("--response-timeout-ms", type=int)
+    parser.add_argument("--csv", type=Path)
+    parser.add_argument("--real-time", action=argparse.BooleanOptionalAction, help="Pace FMU steps against wall-clock time")
+    parser.add_argument("--telemetry", action=argparse.BooleanOptionalAction, help="Enable or disable telemetry")
     parser.add_argument("--telemetry-endpoint", help="TCP address to bind for telemetry publishing")
-    parser.add_argument("--telemetry-period", type=float, default=0.020, help="Publication period in simulation seconds")
+    parser.add_argument("--telemetry-period", type=float, help="Publication period in simulation seconds")
     args = parser.parse_args()
 
     try:
-        controller = RemoteController(
-            args.endpoint,
-            connection_timeout_ms=args.connection_timeout_ms,
+        config = load_config(args.config, validate_timing=False)
+        simulation = override(config.simulation, csv=args.csv, real_time=args.real_time)
+        settings = override(
+            config.controller, endpoint=args.endpoint, connection_timeout_ms=args.connection_timeout_ms,
             response_timeout_ms=args.response_timeout_ms,
         )
-        try:
-            publisher_context = (
-                TelemetryPublisher(args.telemetry_endpoint) if args.telemetry_endpoint else nullcontext()
+        enabled = args.telemetry
+        if enabled is None and args.telemetry_endpoint is not None:
+            enabled = True
+        telemetry = override(
+            config.telemetry, enabled=enabled, endpoint=args.telemetry_endpoint, period=args.telemetry_period,
+        )
+        override(config, simulation=simulation, controller=settings, telemetry=telemetry).validate_timing(
+            include_telemetry=telemetry.enabled,
+        )
+        with ExitStack() as stack:
+            if settings.mode == "remote":
+                controller = RemoteController(
+                    settings.endpoint, connection_timeout_ms=settings.connection_timeout_ms,
+                    response_timeout_ms=settings.response_timeout_ms,
+                )
+                stack.callback(controller.close)
+            else:
+                controller = make_controller(settings)
+            publisher = stack.enter_context(TelemetryPublisher(telemetry.endpoint)) if telemetry.enabled else None
+            run_benchmark(
+                controller, simulation.csv,
+                telemetry_callback=publisher.publish if publisher is not None else None,
+                dt_telemetry=telemetry.period if publisher is not None else None,
+                real_time=simulation.real_time, archive=simulation.fmu_path, duration=simulation.duration,
+                fmu_step=simulation.fmu_step, controller_period=settings.period, initial_pose=config.initial_pose,
             )
-            with publisher_context as publisher:
-                if publisher is None:
-                    run_benchmark(controller, args.csv)
-                else:
-                    run_benchmark(
-                        controller,
-                        args.csv,
-                        telemetry_callback=publisher.publish,
-                        dt_telemetry=args.telemetry_period,
-                    )
-        finally:
-            controller.close()
-    except (ControllerCommunicationError, ValueError, ZMQError) as error:
+    except (RuntimeError, ValueError, OSError, ZMQError) as error:
         parser.exit(1, f"{error}\n")
 
 

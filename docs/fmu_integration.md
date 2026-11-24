@@ -8,6 +8,20 @@ Initialization extracts the archive into a temporary directory, creates an FMPy 
 
 The benchmark expects `SportsCarUnimore.fmu` beside [`main.py`](../main.py). The archive inspected for this milestone identifies its internal model as `SportsCarUnimore_Test2`, was exported by Dymola 2024x, and contains Linux and Windows 64-bit binaries. The benchmark was verified on Linux. Use an authorized copy and confirm platform and runtime requirements for your export.
 
+## Optional planar initialization
+
+Set `initial_pose` in the shared JSON file to write the following Real parameters after `setupExperiment()` and before entering initialization mode. The wrapper resolves their names through the FMU metadata and rejects unavailable or non-writable parameters.
+
+| Config field | FMU variable | Meaning on the supplied road |
+| --- | --- | --- |
+| `x` | `vehicle.s_start` | Chassis origin X in metres |
+| `y` | `vehicle.w_start` | Chassis origin Y in metres |
+| `yaw` | `vehicle.motion.yaw_start` | Heading offset in radians, relative to the road |
+
+The direct conversion assumes the supplied flat, ground-aligned road. Its heading is +X at the tested positions, so the yaw offset is approximately the absolute chassis yaw. Other road geometries need a road-specific coordinate mapping. Telemetry still reports total vehicle center of mass, which is offset from the chassis origin and moves relative to it with orientation. The simulator applies no center-of-mass compensation.
+
+Omitting `initial_pose` or setting it to `null` performs no parameter writes. A supplied object uses zero for any omitted pose component. Height, roll, pitch, velocity, and gear remain at FMU defaults.
+
 ## Supported FMI features
 
 - FMI 2.0 **Co-Simulation** with explicit communication steps through `doStep()`. The engine uses a fixed communication step and the FMU owns its internal integration.
@@ -26,6 +40,11 @@ The generic engine accepts a `VehicleState` signal mapping. [`main.py`](../main.
 | Brake input | `brake` | Real, normalized to `[0, 1]` |
 | Steering input | `steering` | Real, steering-wheel angle in radians |
 | Longitudinal velocity | `vehicle.body.sensors.velocitySensor.v[1]` | Real, m/s |
+| Lateral velocity | `vehicle.body.sensors.velocitySensor.v[2]` | Real, m/s |
+| Global center-of-mass position | `totalMass.r_cm_0[1]`, `totalMass.r_cm_0[2]` | Real, m |
+| Chassis orientation | `vehicle.motion.chassisFrame.R.T[1,1]`, `vehicle.motion.chassisFrame.R.T[1,2]` | Real, dimensionless |
+| Yaw rate | `vehicle.motion.chassisFrame.R.w[3]` | Real, rad/s |
+| Longitudinal and lateral acceleration | `vehicle.body.sensors.accelerationSensor.a[1]`, `vehicle.body.sensors.accelerationSensor.a[2]` | Real, m/s² |
 | Engine speed | `controlBus.engineBus.speed` | Real, interpreted as rad/s by the benchmark |
 | Current gear | `controlBus.transmissionControlBus.currentGear` | Integer, gear index |
 | Wheel angular velocities | `controlBus.wheel_1.hubData.w` through `controlBus.wheel_4.hubData.w` | Real, interpreted as rad/s by the benchmark |
@@ -33,5 +52,9 @@ The generic engine accepts a `VehicleState` signal mapping. [`main.py`](../main.
 | FMU event count | `EventCounter` | Real, event counter |
 
 `VehicleState.sim_time` comes from the engine's communication grid. The CSV uses post-step simulation time, measured `tat_ms`, and the raw FMU values with the mapped variable names as column headers. The plots convert longitudinal velocity to km/h and engine speed to RPM. The current CPU time plot label says milliseconds, but the plotted FMU values are passed through without conversion. Use the FMU metadata when interpreting that column.
+
+The chassis orientation matrix follows the Modelica MultiBody global-to-local convention. Its first row is the chassis forward axis expressed in global components. The engine calculates absolute yaw in radians as `atan2(T12, T11)`. In the monitor's global XY plane, zero yaw points along +X and positive yaw rotates counterclockwise toward +Y. A steering run verified alignment between the extracted forward direction and measured global motion. The outline is anchored at the total center of mass, which can differ from the chassis origin. Position and heading come directly from the FMU feedback, with no integration of velocities. [Modelica MultiBody library paper](https://modelica.org/events/Conference2003/papers/h37_Otter_multibody.pdf)
+
+The extended feedback is sampled at controller or telemetry boundaries. The engine reuses same-instant post-step CSV reads where available and batches the remaining state reads. The benchmark's existing CSV columns are unchanged.
 
 For a different FMI 2.0 Co-Simulation archive, check the available native binaries, signal types, names, and units. Supply the appropriate `state_variables` and `output_names` to `SimulationEngine`. The engine currently writes the fixed command names `throttle`, `brake`, and `steering`, so an alternate archive must expose those inputs to work with the engine as implemented.

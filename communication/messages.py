@@ -1,9 +1,45 @@
-import json
-from dataclasses import asdict
-from math import isfinite
+from __future__ import annotations
 
-from controllers import VehicleCommand
-from simulator.simulation_engine import VehicleState
+import json
+from dataclasses import asdict, dataclass
+from math import isfinite
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from controllers import VehicleCommand
+    from simulator.simulation_engine import VehicleState
+
+
+@dataclass(frozen=True)
+class CommandSample:
+    throttle: float
+    brake: float
+    steering: float
+
+
+_FEEDBACK_FIELDS = (
+    "position_x", "position_y", "yaw", "lateral_velocity", "yaw_rate",
+    "longitudinal_acceleration", "lateral_acceleration",
+)
+
+
+@dataclass(frozen=True)
+class TelemetrySample:
+    """Decoded vehicle telemetry for clients independent of the simulation."""
+
+    sim_time: float
+    longitudinal_velocity: float
+    engine_speed: float
+    current_gear: int
+    wheel_angular_velocities: tuple[float, float, float, float]
+    position_x: float | None = None
+    position_y: float | None = None
+    yaw: float | None = None
+    lateral_velocity: float | None = None
+    yaw_rate: float | None = None
+    longitudinal_acceleration: float | None = None
+    lateral_acceleration: float | None = None
+    applied_command: CommandSample | None = None
 
 
 def _encode(message):
@@ -23,23 +59,56 @@ def _number(value):
     return value
 
 
-def encode_state(state: VehicleState) -> bytes:
-    return _encode(asdict(state))
+def encode_state(state: VehicleState | TelemetrySample) -> bytes:
+    fields = asdict(state)
+    command = fields.pop("applied_command")
+    for name in _FEEDBACK_FIELDS:
+        if fields[name] is None or not isfinite(fields[name]):
+            del fields[name]
+    if command is not None:
+        fields["command"] = command
+    return _encode(fields)
 
 
-def decode_state(payload: bytes) -> VehicleState:
-    state = VehicleState(**_decode(payload))
+def decode_telemetry(payload: bytes) -> TelemetrySample:
+    fields = _decode(payload)
+    command_data = fields.pop("command", None)
+    command = None
+    if command_data is not None:
+        if not isinstance(command_data, dict):
+            raise ValueError("Expected a command object")
+        command = CommandSample(**{name: _number(value) for name, value in command_data.items()})
+        if not (0 <= command.throttle <= 1 and 0 <= command.brake <= 1):
+            raise ValueError("Expected normalized command pedals")
+    state = TelemetrySample(**fields)
     if not isinstance(state.wheel_angular_velocities, list) or len(state.wheel_angular_velocities) != 4:
         raise ValueError("Expected four wheel angular velocities")
     if type(state.current_gear) is not int:
         raise ValueError("Expected an integer gear")
-    return VehicleState(
+    return TelemetrySample(
         _number(state.sim_time),
         _number(state.longitudinal_velocity),
         _number(state.engine_speed),
         state.current_gear,
         tuple(_number(value) for value in state.wheel_angular_velocities),
+        **{
+            name: _number(value) if value is not None else None
+            for name in _FEEDBACK_FIELDS if (value := getattr(state, name)) is not None
+        },
+        applied_command=command,
     )
+
+
+def decode_state(payload: bytes) -> VehicleState:
+    from simulator.simulation_engine import VehicleState
+
+    fields = vars(decode_telemetry(payload)).copy()
+    command = fields.pop("applied_command")
+    if command is not None:
+        from controllers import VehicleCommand
+
+        fields["applied_command"] = VehicleCommand(**vars(command))
+    return VehicleState(**fields)
 
 
 def encode_command(sim_time: float, command: VehicleCommand) -> bytes:
@@ -51,6 +120,8 @@ def encode_error(message: str) -> bytes:
 
 
 def decode_command(payload: bytes) -> tuple[float, VehicleCommand]:
+    from controllers import VehicleCommand
+
     message = _decode(payload)
     if "error" in message:
         raise ValueError(f"Controller rejected request: {message['error']}")

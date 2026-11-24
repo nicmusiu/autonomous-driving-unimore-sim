@@ -18,8 +18,9 @@ dependencies = [
 [project.optional-dependencies]
 # The test suite uses unittest from the Python standard library.
 dev = []
+gui = ["PySide6>=6.8,<7", "pyqtgraph>=0.14,<0.15"]
 
 [tool.setuptools]
-packages = ["simulator", "controllers", "communication"]
-py-modules = ["main", "run_simulator", "run_controller", "run_telemetry"]
+packages = ["simulator", "controllers", "communication", "visualization"]
+py-modules = ["configuration", "main", "run_simulator", "run_controller", "run_telemetry", "run_gui"]
 include-package-data = false

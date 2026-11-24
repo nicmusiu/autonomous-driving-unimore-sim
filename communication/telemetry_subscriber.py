@@ -1,8 +1,13 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import zmq
 
-from simulator.simulation_engine import VehicleState
+from .messages import TelemetrySample, decode_state, decode_telemetry
 
-from .messages import decode_state
+if TYPE_CHECKING:
+    from simulator.simulation_engine import VehicleState
 
 
 class TelemetrySubscriber:
@@ -26,9 +31,23 @@ class TelemetrySubscriber:
 
     def receive(self, timeout_ms: int | None = None) -> VehicleState | None:
         """Receive one state, returning None if the optional poll times out."""
+        payload = self._receive_payload(timeout_ms)
+        return None if payload is None else decode_state(payload)
+
+    def receive_sample(self, timeout_ms: int | None = None) -> TelemetrySample | None:
+        """Receive the telemetry record without importing simulation modules."""
+        payload = self._receive_payload(timeout_ms)
+        return None if payload is None else decode_telemetry(payload)
+
+    def _receive_payload(self, timeout_ms: int | None) -> bytes | None:
+        if timeout_ms == 0:
+            try:
+                return self._socket.recv(flags=zmq.DONTWAIT)
+            except zmq.Again:
+                return None
         if timeout_ms is not None and not self._socket.poll(timeout_ms, zmq.POLLIN):
             return None
-        return decode_state(self._socket.recv())
+        return self._socket.recv()
 
     def close(self):
         if self._socket is not None:
