@@ -1,3 +1,4 @@
+from dataclasses import replace
 from queue import Queue
 from socket import AF_INET, SOCK_STREAM, socket
 from threading import Event, Thread
@@ -6,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from communication.controller_server import ControllerServer
-from communication.messages import decode_command, decode_state, encode_command, encode_state
+from communication.messages import decode_command, decode_state, decode_telemetry, encode_command, encode_state
 from communication.remote_controller import ControllerCommunicationError, RemoteController
 from communication.telemetry_publisher import TelemetryPublisher
 from communication.telemetry_subscriber import TelemetrySubscriber
@@ -25,6 +26,22 @@ class MessageTests(TestCase):
         command = VehicleCommand(1.0, 0.0, -0.25)
         self.assertEqual(decode_state(encode_state(state)), state)
         self.assertEqual(decode_command(encode_command(state.sim_time, command)), (0.02, command))
+
+    def test_extended_state_round_trip_preserves_com_telemetry(self):
+        state = replace(
+            vehicle_state(0.02), position_x=10, position_y=20, yaw=0.3, lateral_velocity=-0.2,
+            yaw_rate=0.1, chassis_x=11, chassis_y=21, rear_axle_x=9, rear_axle_y=19,
+            applied_command=VehicleCommand(0.5, 0, 0.2),
+        )
+        payload = encode_state(state)
+        self.assertEqual(decode_state(payload), state)
+        sample = decode_telemetry(payload)
+        self.assertEqual((sample.position_x, sample.position_y), (state.com_x, state.com_y))
+        self.assertEqual((sample.rear_axle_x, sample.rear_axle_y), (9, 19))
+        self.assertEqual((sample.chassis_x, sample.chassis_y), (11, 21))
+        self.assertEqual((sample.longitudinal_velocity, sample.lateral_velocity), (state.vx, state.vy))
+        self.assertEqual(sample.applied_command.steering, 0.2)
+        self.assertIsNone(decode_state(encode_state(vehicle_state(0))).rear_axle_x)
 
     def test_rejects_invalid_command_and_state(self):
         with self.assertRaisesRegex(ValueError, "throttle"):
@@ -73,7 +90,7 @@ class CommunicationTests(TestCase):
         self.assertFalse(thread.is_alive(), "Test controller server did not finish")
         self.assertEqual(failures, [])
 
-    def make_engine(self, controller, **kwargs):
+    def make_engine(self, controller, *, additional_signals=None, **kwargs):
         fmu = Mock(spec=FMUWrapper)
         fmu.step.return_value = 0.25
         fmu.get_outputs.side_effect = lambda names: dict.fromkeys(names, fmu.step.call_count)
@@ -87,6 +104,7 @@ class CommunicationTests(TestCase):
                 "engine_speed": "engine",
                 "current_gear": "gear",
                 "wheel_angular_velocities": ("w1", "w2", "w3", "w4"),
+                **(additional_signals or {}),
             },
             **kwargs,
         )
@@ -111,6 +129,32 @@ class CommunicationTests(TestCase):
             [call.args[0]["steering"] for call in fmu.set_inputs.call_args_list],
             [0.0] * 20 + [0.02] * 20 + [0.04],
         )
+
+    def test_local_and_remote_controllers_receive_identical_extended_states(self):
+        local = Mock(spec=BaseController)
+        hosted = Mock(spec=BaseController)
+        local.compute.return_value = hosted.compute.return_value = VehicleCommand(0.5, 0, 0)
+        remote = RemoteController(self.start_server(hosted, 2))
+        self.addCleanup(remote.close)
+        mapping = {
+            "chassis_x": "cx", "chassis_y": "cy", "position_x": "mx", "position_y": "my",
+            "rear_wheel_centers": (("lx", "ly"), ("rx", "ry")), "lateral_velocity": "vy",
+            "yaw_matrix": ("t11", "t12"), "yaw_rate": "yaw_rate",
+        }
+        fixed = {"cx": 13, "cy": 14, "mx": 12, "my": 14, "lx": 10, "ly": 15, "rx": 12, "ry": 13,
+                 "t11": 1, "t12": 0, "vy": 0.1, "yaw_rate": 0.2}
+        for controller in (local, remote):
+            engine, fmu = self.make_engine(controller, additional_signals=mapping)
+            fmu.get_outputs.side_effect = lambda names: {
+                name: fixed.get(name, fmu.step.call_count) for name in names
+            }
+            engine.run(0, 0.04)
+        self.assertEqual(hosted.compute.call_args_list, local.compute.call_args_list)
+        state = hosted.compute.call_args.args[1]
+        self.assertEqual((state.chassis_x, state.chassis_y), (13, 14))
+        self.assertEqual((state.com_x, state.com_y), (12, 14))
+        self.assertEqual((state.rear_axle_x, state.rear_axle_y), (11, 14))
+        self.assertEqual((state.vx, state.vy, state.yaw, state.yaw_rate), (20, 0.1, 0, 0.2))
 
     def test_missing_server_stops_engine_and_closes_fmu(self):
         # Reserve the address without listening so no ZeroMQ peer can connect.

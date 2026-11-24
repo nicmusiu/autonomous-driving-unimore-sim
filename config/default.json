@@ -1,7 +1,7 @@
 {
   "simulation": {
     "fmu_path": "../SportsCarUnimore.fmu",
-    "duration": 10.0,
+    "duration": 100.0,
     "fmu_step": 0.001,
     "real_time": true
   },

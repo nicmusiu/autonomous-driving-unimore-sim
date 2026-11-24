@@ -62,9 +62,9 @@ class TelemetryDashboard(QWidget):
         layout.addLayout(header)
 
         overview = QHBoxLayout()
-        layout.addLayout(overview, stretch=3)
+        layout.addLayout(overview, stretch=1)
         position = QVBoxLayout()
-        overview.addLayout(position, stretch=2)
+        overview.addLayout(position, stretch=3)
         position.addWidget(self._section("Vehicle Position"))
         self._pose_plot = pg.PlotWidget(background="#151e2b")
         self._pose_plot.setAspectLocked(True)
@@ -121,19 +121,6 @@ class TelemetryDashboard(QWidget):
             for index, name in enumerate(("Lateral velocity [m/s]", "Yaw rate [deg/s]",
                                           "Longitudinal accel. [g]", "Lateral accel. [g]"))
         ]
-        self._wheel_values = [
-            self._add_metric(metrics, 2, index, f"Wheel {index + 1} [rad/s]")
-            for index in range(4)
-        ]
-
-        plots = QHBoxLayout()
-        plots.setSpacing(12)
-        layout.addLayout(plots, stretch=2)
-        speed_plot, self._speed_curve = self._make_plot("Vehicle speed", "km/h", "#63c9f1")
-        rpm_plot, self._rpm_curve = self._make_plot("Engine speed", "RPM", "#f4b775")
-        rpm_plot.setXLink(speed_plot)
-        plots.addWidget(speed_plot)
-        plots.addWidget(rpm_plot)
 
         self._update_status()
         self._timer = QTimer(self)
@@ -218,24 +205,6 @@ class TelemetryDashboard(QWidget):
         layout.addWidget(card, row, column)
         return value
 
-    @staticmethod
-    def _make_plot(name, unit, color):
-        plot = pg.PlotWidget(background="#151e2b")
-        plot.setTitle(name, color="#e9eef7", size="11pt")
-        plot.setLabel("bottom", "Simulation time", units="s")
-        plot.setLabel("left", unit)
-        for axis in ("left", "bottom"):
-            plot.getAxis(axis).setTextPen("#b3c1d4")
-        plot.showGrid(x=True, y=True, alpha=0.25)
-        curve = plot.plot(
-            pen=pg.mkPen(color, width=2),
-            symbol="o",
-            symbolSize=3,
-            symbolPen=None,
-            symbolBrush=color,
-        )
-        return plot, curve
-
     def _refresh(self):
         updated = False
         for _ in range(self._MAX_SAMPLES_PER_FRAME):
@@ -253,21 +222,11 @@ class TelemetryDashboard(QWidget):
 
     def _draw_samples(self):
         samples = self._history.samples
-        times = np.fromiter((sample.sim_time for sample in samples), dtype=float)
-        speed = speed_kmh(np.fromiter((sample.longitudinal_velocity for sample in samples), dtype=float))
-        rpm = engine_rpm(np.fromiter((sample.engine_speed for sample in samples), dtype=float))
-        # Preserve earlier samples but break the line when simulation time resets.
-        connect = np.append(times[1:] >= times[:-1], False)
-        self._speed_curve.setData(times, speed, connect=connect)
-        self._rpm_curve.setData(times, rpm, connect=connect)
-
         latest = samples[-1]
-        self._speed_value.setText(f"{speed[-1]:.1f}")
-        self._rpm_value.setText(f"{rpm[-1]:.0f}")
+        self._speed_value.setText(f"{speed_kmh(latest.longitudinal_velocity):.1f}")
+        self._rpm_value.setText(f"{engine_rpm(latest.engine_speed):.0f}")
         self._gear_value.setText(str(latest.current_gear))
         self._time_value.setText(f"{latest.sim_time:.3f}")
-        for label, velocity in zip(self._wheel_values, latest.wheel_angular_velocities, strict=True):
-            label.setText(f"{velocity:.2f}")
         dynamics = (
             (latest.lateral_velocity, float), (latest.yaw_rate, degrees),
             (latest.longitudinal_acceleration, acceleration_g), (latest.lateral_acceleration, acceleration_g),
@@ -275,9 +234,12 @@ class TelemetryDashboard(QWidget):
         for label, (value, convert) in zip(self._dynamics_values, dynamics, strict=True):
             label.setText(f"{convert(value):.2f}" if valid(value) else "—")
         self._driver_inputs.set_command(latest.applied_command)
-        self._draw_pose(samples, connect)
+        self._draw_pose(samples)
 
-    def _draw_pose(self, samples, connect):
+    def _draw_pose(self, samples):
+        times = np.fromiter((sample.sim_time for sample in samples), dtype=float)
+        # Break the trajectory when simulation time resets.
+        connect = np.append(times[1:] >= times[:-1], False)
         x = np.fromiter((sample.position_x for sample in samples), dtype=float)
         y = np.fromiter((sample.position_y for sample in samples), dtype=float)
         finite = np.isfinite(x) & np.isfinite(y)

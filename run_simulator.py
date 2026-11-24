@@ -44,6 +44,7 @@ def main():
             include_telemetry=telemetry.enabled,
         )
         pose = config.initial_pose
+        track = None
         if isinstance(pose, ReferencePose):
             track = load_track(config.scenario.track_file, yaw_unit=config.scenario.yaw_unit)
             initial_pose = resolve_initial_pose(pose, track)
@@ -60,7 +61,7 @@ def main():
                 )
                 stack.callback(controller.close)
             else:
-                controller = make_controller(settings)
+                controller = make_controller(settings, model_config=config.model, scenario=config.scenario, track=track)
             publisher = stack.enter_context(TelemetryPublisher(telemetry.endpoint)) if telemetry.enabled else None
             run_benchmark(
                 controller, simulation.csv,

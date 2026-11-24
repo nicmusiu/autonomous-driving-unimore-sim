@@ -10,6 +10,7 @@ A Python framework for running a vehicle model exported as a Functional Mock-up 
 - Static track loading and validation through an optional scenario configuration, with an XY dashboard overlay.
 - Optional wall-clock pacing for simulations that need to run at approximately real-time speed.
 - Local constant and sinusoidal steering command generators. The benchmark uses constant full throttle, zero braking, and zero steering.
+- Optional fixed-lookahead Pure Pursuit with constant throttle and configured steering command bounds.
 - Synchronous ZeroMQ controller requests over TCP and optional best-effort telemetry on a separate TCP endpoint.
 - A read-only desktop vehicle dynamics monitor with a global XY trajectory, heading, speed and RPM plots, applied driver inputs, and sample freshness status.
 - CSV benchmark output, separate FMU step and simulation loop timing, and two Matplotlib figures in the local entry point.
@@ -61,6 +62,8 @@ The suite uses the standard library's `unittest`, mocked FMU instances, and loca
 | [`docs/`](docs/) | [Architecture](docs/architecture.md), [getting started](docs/getting_started.md), and [FMU integration](docs/fmu_integration.md) |
 
 The optional scenario configuration supplies track geometry to the [dashboard and track diagnostic](docs/track_data.md). The simulator reads it at startup only when [reference-index initialization](docs/fmu_integration.md#optional-planar-initialization) is selected.
+
+The standalone [vehicle geometry diagnostic](docs/vehicle_geometry_diagnostic.md) measures axle locations, reference frames, and steering response using an authorized local FMU.
 
 ## Milestone scope
 

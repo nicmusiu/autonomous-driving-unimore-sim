@@ -27,6 +27,28 @@ class VehicleState:
     longitudinal_acceleration: float | None = None
     lateral_acceleration: float | None = None
     applied_command: VehicleCommand | None = None
+    chassis_x: float | None = None
+    chassis_y: float | None = None
+    rear_axle_x: float | None = None
+    rear_axle_y: float | None = None
+
+    @property
+    def com_x(self) -> float | None:
+        return self.position_x
+
+    @property
+    def com_y(self) -> float | None:
+        return self.position_y
+
+    @property
+    def vx(self) -> float:
+        """Chassis-origin longitudinal velocity resolved in chassis axes."""
+        return self.longitudinal_velocity
+
+    @property
+    def vy(self) -> float | None:
+        """Chassis-origin lateral velocity resolved in chassis axes."""
+        return self.lateral_velocity
 
 
 @dataclass
@@ -54,6 +76,7 @@ class SimulationEngine:
         """Accept a state mapping keyed by VehicleState fields other than sim_time.
 
         Map wheel_angular_velocities to four FMU names in wheel order.
+        Map rear_wheel_centers to the (X, Y) FMU names of each rear wheel.
         If configured, telemetry starts at initialization and runs at each
         aligned communication point, including the final point if aligned.
         With real_time enabled, wait for each completed step's wall-clock deadline.
@@ -82,14 +105,20 @@ class SimulationEngine:
             raise ValueError("VehicleState requires four wheel angular velocities")
         self._feedback_names = {
             field: state_variables[field] for field in (
-                "position_x", "position_y", "lateral_velocity", "yaw_rate",
+                "position_x", "position_y", "chassis_x", "chassis_y", "lateral_velocity", "yaw_rate",
                 "longitudinal_acceleration", "lateral_acceleration",
             ) if field in state_variables
         }
         self._yaw_names = tuple(state_variables.get("yaw_matrix", ()))
         if len(self._yaw_names) not in (0, 2):
             raise ValueError("yaw_matrix must contain T11 and T12")
-        names = dict.fromkeys((*self._state_names, *self._feedback_names.values(), *self._yaw_names))
+        rear_wheels = tuple(state_variables.get("rear_wheel_centers", ()))
+        if rear_wheels and (len(rear_wheels) != 2 or any(len(wheel) != 2 for wheel in rear_wheels)):
+            raise ValueError("rear_wheel_centers must contain an (X, Y) signal pair for each rear wheel")
+        self._rear_wheel_names = tuple(name for wheel in rear_wheels for name in wheel)
+        names = dict.fromkeys(
+            (*self._state_names, *self._feedback_names.values(), *self._yaw_names, *self._rear_wheel_names)
+        )
         self._initial_state_names = tuple(names)
         self._unrecorded_state_names = tuple(name for name in names if name not in self._output_names)
 
@@ -106,6 +135,11 @@ class SimulationEngine:
             t11, t12 = (values[name] for name in self._yaw_names)
             if isfinite(t11) and isfinite(t12) and (t11 or t12):
                 feedback["yaw"] = atan2(t12, t11)
+        if self._rear_wheel_names:
+            left_x, left_y, right_x, right_y = (values[name] for name in self._rear_wheel_names)
+            if all(isfinite(value) for value in (left_x, left_y, right_x, right_y)):
+                feedback["rear_axle_x"] = (left_x + right_x) * 0.5
+                feedback["rear_axle_y"] = (left_y + right_y) * 0.5
         return VehicleState(sim_time, velocity, engine_speed, int(gear), tuple(wheels), **feedback)
 
     def _telemetry_due(self, step_index):

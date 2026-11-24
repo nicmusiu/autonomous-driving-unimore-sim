@@ -35,6 +35,13 @@ state_variables = {
     "wheel_angular_velocities": output_groups["Wheel speeds"],
     "position_x": "totalMass.r_cm_0[1]",
     "position_y": "totalMass.r_cm_0[2]",
+    "chassis_x": "vehicle.motion.chassisFrame.r_0[1]",
+    "chassis_y": "vehicle.motion.chassisFrame.r_0[2]",
+    # The geometry diagnostic verified wheel 3 as rear-left and wheel 4 as rear-right.
+    "rear_wheel_centers": tuple(
+        tuple(f"vehicle.wheel_{wheel}.wheelBus.hubData.hubFrame.r_0[{axis}]" for axis in (1, 2))
+        for wheel in (3, 4)
+    ),
     "yaw_matrix": ("vehicle.motion.chassisFrame.R.T[1,1]", "vehicle.motion.chassisFrame.R.T[1,2]"),
     "lateral_velocity": "vehicle.body.sensors.velocitySensor.v[2]",
     "yaw_rate": "vehicle.motion.chassisFrame.R.w[3]",

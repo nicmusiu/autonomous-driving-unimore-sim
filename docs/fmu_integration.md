@@ -32,6 +32,12 @@ Reference mode requires a scenario and a valid `Yaw` array. Change `reference_in
 
 Both pose modes place the **chassis origin** at the requested position. The displayed center of mass retains its physical offset. The reference point is also distinct from the rear axle. Height, roll, pitch, velocity, gear, and other FMU initial conditions remain at their model defaults.
 
+## Kinematic reference points
+
+The chassis origin is the nominal front-axle reference. Its global XY comes from `vehicle.motion.chassisFrame.r_0[1..2]`. The engine computes the rear axle midpoint from the global XY hub centers in `vehicle.wheel_3.wheelBus.hubData.hubFrame.r_0[1..2]` (rear-left) and `vehicle.wheel_4.wheelBus.hubData.hubFrame.r_0[1..2]` (rear-right). The rear midpoint is the intended Pure Pursuit reference. The total CoM, from `totalMass.r_cm_0[1..2]`, is the intended reference for future dynamic controllers and remains the GUI reference.
+
+`vx` and `vy` measure velocity at the chassis origin, resolved in chassis axes with +X forward, +Y left, and +Z up. They are not transformed to the CoM. Heading and yaw rate retain the existing chassis convention.
+
 ## Supported FMI features
 
 - FMI 2.0 **Co-Simulation** with explicit communication steps through `doStep()`. The engine uses a fixed communication step and the FMU owns its internal integration.

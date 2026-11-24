@@ -110,6 +110,28 @@ class SineConfig:
 
 
 @dataclass(frozen=True)
+class ProportionalSpeedConfig:
+    target_speed: float = 5.0
+    kp_throttle: float = 0.2
+    kp_brake: float = 0.1
+
+    def __post_init__(self):
+        for field in fields(self):
+            _number(f"controller.pure_pursuit.speed_control.{field.name}", getattr(self, field.name), minimum=0)
+
+
+@dataclass(frozen=True)
+class PurePursuitConfig:
+    lookahead_distance: float = 8.0
+    throttle: float = 0.16
+    speed_control: ProportionalSpeedConfig | None = None
+
+    def __post_init__(self):
+        _number("controller.pure_pursuit.lookahead_distance", self.lookahead_distance, positive=True)
+        _number("controller.pure_pursuit.throttle", self.throttle, minimum=0, maximum=1)
+
+
+@dataclass(frozen=True)
 class ControllerConfig:
     type: str = "constant"
     mode: str = "remote"
@@ -119,10 +141,11 @@ class ControllerConfig:
     response_timeout_ms: int = 2000
     constant: ConstantConfig = ConstantConfig()
     sine: SineConfig = SineConfig()
+    pure_pursuit: PurePursuitConfig = PurePursuitConfig()
 
     def __post_init__(self):
-        if self.type not in ("constant", "sine"):
-            raise ValueError("controller.type must be constant or sine")
+        if self.type not in ("constant", "sine", "pure_pursuit"):
+            raise ValueError("controller.type must be constant, sine, or pure_pursuit")
         if self.mode not in ("local", "remote"):
             raise ValueError("controller.mode must be local or remote")
         _number("controller.period", self.period, positive=True)
@@ -172,6 +195,11 @@ class ScenarioConfig:
 
 
 @dataclass(frozen=True)
+class ModelConfig:
+    model_file: Path
+
+
+@dataclass(frozen=True)
 class Configuration:
     simulation: SimulationConfig = SimulationConfig()
     initial_pose: PlanarPose | ReferencePose | None = None
@@ -179,6 +207,7 @@ class Configuration:
     telemetry: TelemetryConfig = TelemetryConfig()
     gui: GUIConfig = GUIConfig()
     scenario: ScenarioConfig | None = None
+    model: ModelConfig | None = None
 
     def validate_timing(self, *, include_telemetry=True):
         step = self.simulation.fmu_step
@@ -215,9 +244,14 @@ def load_config(path=None, *, validate_timing=True):
             if name in simulation:
                 simulation[name] = _resolve_path(base, f"simulation.{name}", simulation[name])
         controller = _object(root.get("controller", {}), "controller", ControllerConfig)
-        for name, schema in (("constant", ConstantConfig), ("sine", SineConfig)):
+        for name, schema in (("constant", ConstantConfig), ("sine", SineConfig), ("pure_pursuit", PurePursuitConfig)):
             if name in controller:
-                controller[name] = schema(**_object(controller[name], f"controller.{name}", schema))
+                values = _object(controller[name], f"controller.{name}", schema)
+                if name == "pure_pursuit" and values.get("speed_control") is not None:
+                    values["speed_control"] = ProportionalSpeedConfig(**_object(
+                        values["speed_control"], "controller.pure_pursuit.speed_control", ProportionalSpeedConfig,
+                    ))
+                controller[name] = schema(**values)
         pose = root.get("initial_pose")
         if pose is not None:
             if isinstance(pose, dict) and "reference_index" in pose:
@@ -235,11 +269,18 @@ def load_config(path=None, *, validate_timing=True):
             scenario = ScenarioConfig(**values)
         if isinstance(pose, ReferencePose) and scenario is None:
             raise ValueError("initial_pose.reference_index requires a configured scenario")
+        model = root.get("model")
+        if model is not None:
+            values = _object(model, "model", ModelConfig)
+            if "model_file" not in values:
+                raise ValueError("model.model_file is required")
+            model = ModelConfig(_resolve_path(base, "model.model_file", values["model_file"]))
         config = Configuration(
             SimulationConfig(**simulation), pose, ControllerConfig(**controller),
             TelemetryConfig(**_object(root.get("telemetry", {}), "telemetry", TelemetryConfig)),
             GUIConfig(**_object(root.get("gui", {}), "gui", GUIConfig)),
             scenario,
+            model,
         )
         if validate_timing:
             config.validate_timing()

@@ -1,0 +1,27 @@
+{
+  "name": "Fictional Example Vehicle",
+  "geometry": {
+    "wheelbase": 3.2,
+    "lf": 1.4,
+    "lr": 1.8,
+    "front_track": 1.8,
+    "rear_track": 1.75
+  },
+  "mass_properties": {
+    "mass": 1850,
+    "chassis_mass": 1400,
+    "Izz": 2100
+  },
+  "reference_points": {
+    "chassis_origin": [0, 0, 0],
+    "center_of_mass": [-1.4, 0.05, 0.2],
+    "front_axle": [0, 0, 0],
+    "rear_axle": [-3.2, 0, 0]
+  },
+  "steering": {
+    "ratio": 18,
+    "command_min": -0.8,
+    "command_max": 0.9
+  },
+  "tires": {"unloaded_radius": 0.35}
+}

@@ -20,6 +20,8 @@ from visualization.telemetry_buffer import TelemetryBuffer, TelemetryStatus
 SIGNALS = {
     "position_x": ("totalMass.r_cm_0[1]", "m"),
     "position_y": ("totalMass.r_cm_0[2]", "m"),
+    "chassis_x": ("vehicle.motion.chassisFrame.r_0[1]", "m"),
+    "chassis_y": ("vehicle.motion.chassisFrame.r_0[2]", "m"),
     "longitudinal_velocity": ("vehicle.body.sensors.velocitySensor.v[1]", "m/s"),
     "lateral_velocity": ("vehicle.body.sensors.velocitySensor.v[2]", "m/s"),
     "yaw_rate": ("vehicle.motion.chassisFrame.R.w[3]", "rad/s"),
@@ -28,6 +30,10 @@ SIGNALS = {
     "current_gear": ("controlBus.transmissionControlBus.currentGear", None),
 }
 MATRIX = ("vehicle.motion.chassisFrame.R.T[1,1]", "vehicle.motion.chassisFrame.R.T[1,2]")
+REAR_WHEELS = (
+    ("vehicle.wheel_3.wheelBus.hubData.hubFrame.r_0[1]", "vehicle.wheel_3.wheelBus.hubData.hubFrame.r_0[2]"),
+    ("vehicle.wheel_4.wheelBus.hubData.hubFrame.r_0[1]", "vehicle.wheel_4.wheelBus.hubData.hubFrame.r_0[2]"),
+)
 
 
 class DynamicsTests(TestCase):
@@ -35,6 +41,7 @@ class DynamicsTests(TestCase):
         self.assertEqual({field: state_variables[field] for field in SIGNALS},
                          {field: name for field, (name, _) in SIGNALS.items()})
         self.assertEqual(state_variables["yaw_matrix"], MATRIX)
+        self.assertEqual(state_variables["rear_wheel_centers"], REAR_WHEELS)
 
     @skipUnless(fmu_file.is_file(), "Local vehicle FMU is unavailable")
     def test_local_fmu_metadata(self):
@@ -42,7 +49,8 @@ class DynamicsTests(TestCase):
             description = ElementTree.fromstring(archive.read("modelDescription.xml"))
         variables = {node.get("name"): node[0] for node in description.findall("ModelVariables/ScalarVariable")}
         types = {node.get("name"): node[0] for node in description.findall("TypeDefinitions/SimpleType")}
-        for name, unit in [*SIGNALS.values(), *((name, None) for name in MATRIX)]:
+        for name, unit in [*SIGNALS.values(), *((name, None) for name in MATRIX),
+                           *((name, "m") for wheel in REAR_WHEELS for name in wheel)]:
             with self.subTest(name=name):
                 variable = variables[name]
                 self.assertEqual(variable.tag, "Integer" if name == state_variables["current_gear"] else "Real")
@@ -69,6 +77,7 @@ class DynamicsTests(TestCase):
                     name: index for index, (name, _) in enumerate(SIGNALS.values(), start=10)
                 }
                 values.update(zip(MATRIX, matrix, strict=True))
+                values.update(zip((*REAR_WHEELS[0], *REAR_WHEELS[1]), (7, 12, 8, 10), strict=True))
                 values.update(dict.fromkeys([state_variables["engine_speed"], *state_variables["wheel_angular_velocities"]], 1))
                 fmu.get_outputs.side_effect = lambda names: {name: values[name] for name in names}
                 fmu.step.return_value = 0.2
@@ -84,6 +93,9 @@ class DynamicsTests(TestCase):
                 self.assertEqual([state.applied_command for state, _ in telemetry], [first, first, second, second])
                 self.assertEqual([writes for _, writes in telemetry], [1, 2, 3, 3])
                 state = telemetry[0][0]
+                self.assertEqual((state.rear_axle_x, state.rear_axle_y), (7.5, 11))
+                self.assertEqual((state.com_x, state.com_y), (10, 11))
+                self.assertEqual((state.vx, state.vy), (state.longitudinal_velocity, state.lateral_velocity))
                 for field, (name, _) in SIGNALS.items():
                     self.assertEqual(getattr(state, field), values[name])
                 self.assertEqual(state.yaw, expected)
@@ -173,9 +185,11 @@ class DynamicsTests(TestCase):
             self.assertEqual([label.text() for label in window._dynamics_values], ["2.00", "-90.00", "1.00", "-1.00"])
             self.assertEqual(window._speed_value.text(), "36.0")
             self.assertEqual(window._rpm_value.text(), "600")
-            self.assertEqual(len(window._wheel_values), 4)
-            self.assertEqual(len(window._speed_curve.getData()[0]), 2)
-            self.assertEqual(len(window._rpm_curve.getData()[0]), 2)
+            self.assertEqual(window.findChildren(type(window._pose_plot)), [window._pose_plot])
+            self.assertFalse(any(
+                label.text().startswith(("Wheel 1", "Wheel 2", "Wheel 3", "Wheel 4"))
+                for label in window.findChildren(type(window._speed_value))
+            ))
             app.processEvents()
             window._refresh()
             self.assertIsNone(window._marker.getData()[0])

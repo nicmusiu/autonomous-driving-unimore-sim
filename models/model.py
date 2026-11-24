@@ -1,0 +1,49 @@
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class VehicleGeometry:
+    wheelbase: float
+    lf: float
+    lr: float
+    front_track: float
+    rear_track: float
+
+
+@dataclass(frozen=True)
+class MassProperties:
+    mass: float
+    chassis_mass: float
+    Izz: float
+
+
+@dataclass(frozen=True)
+class ReferencePoints:
+    chassis_origin: tuple[float, float, float]
+    center_of_mass: tuple[float, float, float]
+    front_axle: tuple[float, float, float]
+    rear_axle: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
+class SteeringParameters:
+    ratio: float
+    command_min: float
+    command_max: float
+
+
+@dataclass(frozen=True)
+class TireParameters:
+    unloaded_radius: float
+
+
+@dataclass(frozen=True)
+class ModelData:
+    """Static vehicle parameters in SI units, with chassis-local reference points."""
+
+    name: str
+    geometry: VehicleGeometry
+    mass_properties: MassProperties
+    reference_points: ReferencePoints
+    steering: SteeringParameters
+    tires: TireParameters

@@ -10,11 +10,12 @@ def main():
     parser = argparse.ArgumentParser(description="Serve vehicle commands over ZeroMQ.")
     parser.add_argument("--config", help="Path to shared JSON configuration")
     parser.add_argument("--endpoint")
-    parser.add_argument("--controller", choices=("constant", "sine"))
+    parser.add_argument("--controller", choices=("constant", "sine", "pure_pursuit"))
     args = parser.parse_args()
     try:
-        settings = override(load_config(args.config).controller, type=args.controller, endpoint=args.endpoint)
-        controller = make_controller(settings)
+        config = load_config(args.config)
+        settings = override(config.controller, type=args.controller, endpoint=args.endpoint)
+        controller = make_controller(settings, model_config=config.model, scenario=config.scenario)
     except ValueError as error:
         parser.error(str(error))
     server = ControllerServer(controller, settings.endpoint)

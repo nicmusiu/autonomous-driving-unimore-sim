@@ -23,6 +23,8 @@ The desktop monitor retains a bounded FIFO history for the global XY trajectory 
 
 Each PUB message keeps the original top-level state fields `sim_time`, `longitudinal_velocity`, `engine_speed`, `current_gear`, and `wheel_angular_velocities`. Extended feedback adds `position_x`, `position_y`, `yaw`, `lateral_velocity`, `yaw_rate`, `longitudinal_acceleration`, and `lateral_acceleration`. These fields use SI units. A separate `command` object carries `throttle` and `brake` in [0, 1] and `steering` in steering-wheel radians. Consumers can read legacy messages, where the added fields are absent, and the monitor shows placeholders for the unavailable values.
 
+Controller requests and telemetry also carry optional `chassis_x`, `chassis_y`, `rear_axle_x`, and `rear_axle_y` in global metres. Local and remote controllers receive the same `VehicleState` interface. Its read-only aliases `com_x`, `com_y`, `vx`, and `vy` refer to the existing `position_x`, `position_y`, `longitudinal_velocity`, and `lateral_velocity` fields. JSON keeps the existing names, and the monitor still plots the CoM.
+
 At a controller-update boundary, feedback represents the state reached at that time, and the published command is the newly written command for the outgoing FMU step. This also applies at initialization. Other samples use the held command, including the terminal sample where applicable. `BaseController.compute()` receives feedback before the command is written. Pacing does not change these timestamps or update periods.
 
 ## Simulation timing
