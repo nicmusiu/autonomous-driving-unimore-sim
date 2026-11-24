@@ -81,6 +81,8 @@ You can open the monitor before or after the simulator. It shows **Waiting for t
 
 For a headless launch check on Linux, use `QT_QPA_PLATFORM=offscreen python run_gui.py`. Offscreen mode runs the event loop without displaying a desktop window.
 
+To display static track boundaries and the reference trajectory, use the [scenario configuration and view controls](track_data.md#view-a-track-in-the-dashboard).
+
 ## Use one JSON file for all launchers
 
 In separate terminals, run the controller, the GUI if desired, and then the simulator.
@@ -98,16 +100,19 @@ Explicit CLI options take precedence over JSON, followed by built-in defaults. W
 | Section | Fields and defaults |
 | --- | --- |
 | `simulation` | `fmu_path` defaults to `SportsCarUnimore.fmu` beside the simulator code. `duration` defaults to 10 s, `fmu_step` to 0.001 s, `real_time` to false, and `csv` to `simulation_results.csv` in the working directory. |
-| `initial_pose` | Optional `x` and `y` in metres and `yaw` in radians. Omit the section or set it to `null` to preserve FMU defaults. Within a supplied object, unspecified coordinates default to zero. |
+| `initial_pose` | Omit or set to `null` for FMU defaults. For an explicit pose, use `x` and `y` in metres and `yaw` in radians, with omitted components defaulting to zero. To select a stored trajectory point, use `reference_index` by itself with a configured scenario. |
 | `controller` | `type` defaults to `constant`, `mode` to `remote`, `period` to 0.020 s, `endpoint` to `tcp://127.0.0.1:5555`, and `connection_timeout_ms` and `response_timeout_ms` to 2000 each. |
 | `controller.constant` | `throttle` defaults to 1.0, `brake` to 0.0, and `steering` to 0 rad. |
 | `controller.sine` | `throttle` defaults to 0.4, `brake` to 0.0, `amplitude` to 2.0 rad, `frequency` to 0.1 Hz, and `phase` and `offset` to 0 rad. |
 | `telemetry` | `enabled` defaults to false, `period` to 0.020 s, and `endpoint` to `tcp://127.0.0.1:5556`. The GUI subscribes to the address independently of publisher enablement. |
 | `gui` | `refresh_rate` defaults to 30 Hz, `history_size` to 2000 samples, and `stale_after` to 1 wall-clock second. |
+| `scenario` | Optional `track_file` path, `speed_profile` key for the track diagnostic, and `yaw_unit` hint for simulator reference initialization. Paths are relative to the configuration file. |
 
 The simulator checks that the duration, controller period, and enabled telemetry period are positive integer multiples of the FMU step. Unknown fields and invalid types are reported by name. The controller server uses the controller selection and listen endpoint. The GUI uses the telemetry endpoint and display settings. See [FMU integration](fmu_integration.md#optional-planar-initialization) for the pose convention.
 
 ## Run the tests
+
+For static track validation, use the separate [scenario example and diagnostic](track_data.md#scenario-configuration-and-diagnostic). The simulator uses track data only when reference initialization is selected. The controller runs its configured command generator.
 
 ```sh
 python -B -m unittest discover -s tests -v

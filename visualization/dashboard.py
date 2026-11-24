@@ -2,12 +2,15 @@ from math import degrees
 from time import monotonic
 
 import numpy as np
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtWidgets import (
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QRadioButton, QVBoxLayout, QWidget,
+)
 
 import pyqtgraph as pg
 
 from communication.telemetry_subscriber import TelemetrySubscriber
+from scenarios import TrackData
 from .driver_inputs import DriverInputs
 from .dynamics import acceleration_g, engine_rpm, speed_kmh, valid, vehicle_outline
 from .telemetry_buffer import TelemetryBuffer, TelemetryStatus
@@ -21,7 +24,10 @@ class TelemetryDashboard(QWidget):
         TelemetryStatus.STALE: "#efbc78",
     }
 
-    def __init__(self, subscriber: TelemetrySubscriber, history: TelemetryBuffer, *, refresh_rate=30.0):
+    def __init__(
+        self, subscriber: TelemetrySubscriber, history: TelemetryBuffer, *,
+        refresh_rate=30.0, track: TrackData | None = None,
+    ):
         super().__init__()
         self._subscriber = subscriber
         self._history = history
@@ -38,6 +44,9 @@ class TelemetryDashboard(QWidget):
             QFrame#metric { background: #1a2434; border-radius: 7px; }
             QLabel#metricName { color: #b3c1d4; }
             QLabel#metricValue { font-size: 19px; font-weight: 600; }
+            QRadioButton { color: #e9eef7; }
+            QPushButton { color: #e9eef7; background: #263246; border-radius: 4px; padding: 4px 8px; }
+            QPushButton:hover, QPushButton:focus { background: #3a4a63; }
         """)
 
         layout = QVBoxLayout(self)
@@ -60,16 +69,31 @@ class TelemetryDashboard(QWidget):
         self._pose_plot = pg.PlotWidget(background="#151e2b")
         self._pose_plot.setAspectLocked(True)
         self._pose_plot.invertY(False)
-        self._pose_plot.setLabel("bottom", "Global X", units="m")
-        self._pose_plot.setLabel("left", "Global Y", units="m")
+        if track is None:
+            self._pose_plot.setLabel("bottom", "Global X", units="m")
+            self._pose_plot.setLabel("left", "Global Y", units="m")
+        else:
+            self._pose_plot.setLabel("bottom", "X [m]")
+            self._pose_plot.setLabel("left", "Y [m]")
+            # Keep the viewport size stable when panning changes the tick labels.
+            self._pose_plot.getAxis("left").setWidth(64)
+            self._pose_plot.getAxis("bottom").setHeight(22)
         for axis in ("bottom", "left"):
             self._pose_plot.getAxis(axis).enableAutoSIPrefix(False)
             self._pose_plot.getAxis(axis).setTextPen("#b3c1d4")
         self._pose_plot.showGrid(x=True, y=True, alpha=0.25)
-        self._pose_plot.setMouseEnabled(x=False, y=False)
+        self._pose_plot.setMouseEnabled(x=track is not None, y=track is not None)
         self._pose_plot.setMenuEnabled(False)
-        self._trajectory = self._pose_plot.plot(pen=pg.mkPen("#63c9f1", width=2))
-        self._marker = self._pose_plot.plot(pen=pg.mkPen("#f4b775", width=3))
+        self._track_extent = None
+        self._follow_pending = False
+        if track is not None:
+            self._add_track(position, track)
+        self._trajectory = self._pose_plot.plot(
+            pen=pg.mkPen("#63c9f1", width=2), name="Vehicle path" if track is not None else None,
+        )
+        self._marker = self._pose_plot.plot(
+            pen=pg.mkPen("#f4b775", width=3), name="Vehicle" if track is not None else None,
+        )
         self._position_dot = self._pose_plot.plot(
             pen=None, symbol="o", symbolSize=5, symbolPen=None, symbolBrush="#f4b775",
         )
@@ -115,6 +139,63 @@ class TelemetryDashboard(QWidget):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh)
         self._timer.start(round(1000 / refresh_rate))
+
+    def _add_track(self, layout, track):
+        controls = QHBoxLayout()
+        self._overview_button = QRadioButton("Track Overview")
+        self._follow_button = QRadioButton("Follow Vehicle")
+        self._reset_view_button = QPushButton("Reset View")
+        self._overview_button.clicked.connect(self._reset_track_view)
+        self._follow_button.toggled.connect(self._start_follow)
+        self._reset_view_button.clicked.connect(self._reset_track_view)
+        for control in (self._overview_button, self._follow_button, self._reset_view_button):
+            controls.addWidget(control)
+        controls.addStretch()
+        layout.addLayout(controls)
+
+        self._pose_plot.addLegend(colCount=2, labelTextSize="8pt", brush="#151e2b")
+        boundary_pen = pg.mkPen("#bbc4d1", width=1.5)
+        self._pose_plot.plot(track.x_left, track.y_left, name="Left boundary", pen=boundary_pen)
+        self._pose_plot.plot(track.x_right, track.y_right, name="Right boundary", pen=boundary_pen)
+        self._pose_plot.plot(
+            track.x, track.y, name="Reference",
+            pen=pg.mkPen("#73d5a3", width=2, style=Qt.PenStyle.DashLine),
+        )
+        self._pose_plot.plot(
+            track.x[:1], track.y[:1], name="Reference start",
+            pen=None, symbol="d", symbolSize=10, symbolBrush="#e9eef7", symbolPen="#101723",
+        )
+
+        xs = track.x, track.x_left, track.x_right
+        ys = track.y, track.y_left, track.y_right
+        x_min, x_max = min(x.min() for x in xs), max(x.max() for x in xs)
+        y_min, y_max = min(y.min() for y in ys), max(y.max() for y in ys)
+        margin = 0.04 * max(x_max - x_min, y_max - y_min, 1)
+        self._track_extent = QRectF(
+            x_min - margin, y_min - margin, x_max - x_min + 2 * margin, y_max - y_min + 2 * margin,
+        )
+        self._reset_track_view()
+
+    def _reset_track_view(self):
+        self._overview_button.setChecked(True)
+        self._pose_plot.setRange(rect=self._track_extent, padding=0)
+
+    def _start_follow(self, checked):
+        self._follow_pending = checked
+        sample = self._history.latest
+        if checked and sample is not None and valid(sample.position_x, sample.position_y):
+            self._center_track_view(sample.position_x, sample.position_y)
+
+    def _center_track_view(self, x, y):
+        view = self._pose_plot.getViewBox()
+        if self._follow_pending:
+            height = 100 * max(view.height(), 1) / max(view.width(), 1)
+            visible = QRectF(0, 0, 100, height)
+            self._follow_pending = False
+        else:
+            visible = view.viewRect()
+        visible.moveCenter(QPointF(x, y))
+        view.setRange(rect=visible, padding=0)
 
     @staticmethod
     def _section(name):
@@ -218,13 +299,17 @@ class TelemetryDashboard(QWidget):
             self._marker.clear()
         if valid(position_x, position_y):
             self._position_dot.setData([position_x], [position_y])
-            center = self._follow_center
-            if center is None or abs(position_x - center[0]) > 10 or abs(position_y - center[1]) > 10:
-                self._follow_center = (position_x, position_y)
-                self._pose_plot.setRange(
-                    xRange=(position_x - 16, position_x + 16),
-                    yRange=(position_y - 16, position_y + 16), padding=0,
-                )
+            if self._track_extent is not None:
+                if self._follow_button.isChecked():
+                    self._center_track_view(position_x, position_y)
+            else:
+                center = self._follow_center
+                if center is None or abs(position_x - center[0]) > 10 or abs(position_y - center[1]) > 10:
+                    self._follow_center = (position_x, position_y)
+                    self._pose_plot.setRange(
+                        xRange=(position_x - 16, position_x + 16),
+                        yRange=(position_y - 16, position_y + 16), padding=0,
+                    )
         else:
             self._position_dot.clear()
 

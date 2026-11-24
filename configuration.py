@@ -71,6 +71,15 @@ class PlanarPose:
 
 
 @dataclass(frozen=True)
+class ReferencePose:
+    reference_index: int
+
+    def __post_init__(self):
+        if type(self.reference_index) is not int or self.reference_index < 0:
+            raise ValueError("initial_pose.reference_index must be a nonnegative integer")
+
+
+@dataclass(frozen=True)
 class ConstantConfig:
     throttle: float = 1.0
     brake: float = 0.0
@@ -148,12 +157,28 @@ class GUIConfig:
 
 
 @dataclass(frozen=True)
+class ScenarioConfig:
+    track_file: Path
+    speed_profile: str | None = None
+    yaw_unit: str | None = None
+
+    def __post_init__(self):
+        if self.speed_profile is not None and (
+            not isinstance(self.speed_profile, str) or not self.speed_profile.strip()
+        ):
+            raise ValueError("scenario.speed_profile must be a nonempty string or null")
+        if self.yaw_unit not in (None, "rad", "deg"):
+            raise ValueError("scenario.yaw_unit must be 'rad', 'deg', or null")
+
+
+@dataclass(frozen=True)
 class Configuration:
     simulation: SimulationConfig = SimulationConfig()
-    initial_pose: PlanarPose | None = None
+    initial_pose: PlanarPose | ReferencePose | None = None
     controller: ControllerConfig = ControllerConfig()
     telemetry: TelemetryConfig = TelemetryConfig()
     gui: GUIConfig = GUIConfig()
+    scenario: ScenarioConfig | None = None
 
     def validate_timing(self, *, include_telemetry=True):
         step = self.simulation.fmu_step
@@ -172,30 +197,49 @@ def _object(value, name, schema):
     return dict(value)
 
 
+def _resolve_path(base, name, value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a nonempty path string")
+    return (base / value).resolve()
+
+
 def load_config(path=None, *, validate_timing=True):
     if path is None:
         return Configuration()
     path = Path(path)
     try:
         root = _object(json.loads(path.read_text(encoding="utf-8")), "config", Configuration)
+        base = path.resolve().parent
         simulation = _object(root.get("simulation", {}), "simulation", SimulationConfig)
         for name in ("fmu_path", "csv"):
             if name in simulation:
-                value = simulation[name]
-                if not isinstance(value, str) or not value.strip():
-                    raise ValueError(f"simulation.{name} must be a nonempty path string")
-                simulation[name] = (path.resolve().parent / value).resolve()
+                simulation[name] = _resolve_path(base, f"simulation.{name}", simulation[name])
         controller = _object(root.get("controller", {}), "controller", ControllerConfig)
         for name, schema in (("constant", ConstantConfig), ("sine", SineConfig)):
             if name in controller:
                 controller[name] = schema(**_object(controller[name], f"controller.{name}", schema))
         pose = root.get("initial_pose")
         if pose is not None:
-            pose = PlanarPose(**_object(pose, "initial_pose", PlanarPose))
+            if isinstance(pose, dict) and "reference_index" in pose:
+                if pose.keys() & {"x", "y", "yaw"}:
+                    raise ValueError("initial_pose.reference_index cannot be combined with x, y, or yaw")
+                pose = ReferencePose(**_object(pose, "initial_pose", ReferencePose))
+            else:
+                pose = PlanarPose(**_object(pose, "initial_pose", PlanarPose))
+        scenario = root.get("scenario")
+        if scenario is not None:
+            values = _object(scenario, "scenario", ScenarioConfig)
+            if "track_file" not in values:
+                raise ValueError("scenario.track_file is required")
+            values["track_file"] = _resolve_path(base, "scenario.track_file", values["track_file"])
+            scenario = ScenarioConfig(**values)
+        if isinstance(pose, ReferencePose) and scenario is None:
+            raise ValueError("initial_pose.reference_index requires a configured scenario")
         config = Configuration(
             SimulationConfig(**simulation), pose, ControllerConfig(**controller),
             TelemetryConfig(**_object(root.get("telemetry", {}), "telemetry", TelemetryConfig)),
             GUIConfig(**_object(root.get("gui", {}), "gui", GUIConfig)),
+            scenario,
         )
         if validate_timing:
             config.validate_timing()

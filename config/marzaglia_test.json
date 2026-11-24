@@ -1,0 +1,5 @@
+{
+  "simulation": {"fmu_path": "../SportsCarUnimore.fmu"},
+  "initial_pose": {"reference_index": 0},
+  "scenario": {"track_file": "../scenarios/Marzaglia/center.json", "speed_profile": null}
+}

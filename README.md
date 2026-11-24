@@ -6,7 +6,8 @@ A Python framework for running a vehicle model exported as a Functional Mock-up 
 
 - FMI 2.0 Co-Simulation with typed variable access and batched reads.
 - Fixed-step simulation with a configurable controller period and zero-order command hold.
-- Shared JSON configuration for simulator, controller, and GUI launchers, including optional planar initialization for the supplied road.
+- Shared JSON configuration for simulator, controller, and GUI launchers, including explicit planar and reference-index initialization for the supplied road.
+- Static track loading and validation through an optional scenario configuration, with an XY dashboard overlay.
 - Optional wall-clock pacing for simulations that need to run at approximately real-time speed.
 - Local constant and sinusoidal steering command generators. The benchmark uses constant full throttle, zero braking, and zero steering.
 - Synchronous ZeroMQ controller requests over TCP and optional best-effort telemetry on a separate TCP endpoint.
@@ -55,8 +56,11 @@ The suite uses the standard library's `unittest`, mocked FMU instances, and loca
 | [`controllers/`](controllers/) | Command data and local controller implementations |
 | [`communication/`](communication/) | JSON messages, remote control, and telemetry transport |
 | [`visualization/`](visualization/) | Desktop dashboard and display-independent telemetry history |
+| [`scenarios/`](scenarios/) | Read-only track data and a JSON loader |
 | [`tests/`](tests/) | Controller, wrapper, scheduler, and communication tests |
 | [`docs/`](docs/) | [Architecture](docs/architecture.md), [getting started](docs/getting_started.md), and [FMU integration](docs/fmu_integration.md) |
+
+The optional scenario configuration supplies track geometry to the [dashboard and track diagnostic](docs/track_data.md). The simulator reads it at startup only when [reference-index initialization](docs/fmu_integration.md#optional-planar-initialization) is selected.
 
 ## Milestone scope
 

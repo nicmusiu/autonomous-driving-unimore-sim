@@ -20,7 +20,17 @@ Set `initial_pose` in the shared JSON file to write the following Real parameter
 
 The direct conversion assumes the supplied flat, ground-aligned road. Its heading is +X at the tested positions, so the yaw offset is approximately the absolute chassis yaw. Other road geometries need a road-specific coordinate mapping. Telemetry still reports total vehicle center of mass, which is offset from the chassis origin and moves relative to it with orientation. The simulator applies no center-of-mass compensation.
 
-Omitting `initial_pose` or setting it to `null` performs no parameter writes. A supplied object uses zero for any omitted pose component. Height, roll, pitch, velocity, and gear remain at FMU defaults.
+The simulator supports three mutually exclusive modes.
+
+| Example | Behavior |
+| --- | --- |
+| `"initial_pose": null` (or omitted) | Preserve the FMU defaults and skip loading a track for initialization. |
+| `"initial_pose": {"x": 10, "y": 20, "yaw": 0.5}` | Initialize the explicit pose. Omitted components default to zero. No scenario is required. |
+| `"initial_pose": {"reference_index": 0}` | Load the configured scenario track once at startup and use the position and yaw at the zero-based index. |
+
+Reference mode requires a scenario and a valid `Yaw` array. Change `reference_index` to select another stored point. A duplicated endpoint is a valid index. Leave `x`, `y`, and `yaw` out of a reference-mode object. The track loader handles yaw units before the simulator resolves the pose. When units are ambiguous, set `scenario.yaw_unit` to `"rad"` or `"deg"`. No speed profile is loaded for initialization.
+
+Both pose modes place the **chassis origin** at the requested position. The displayed center of mass retains its physical offset. The reference point is also distinct from the rear axle. Height, roll, pitch, velocity, gear, and other FMU initial conditions remain at their model defaults.
 
 ## Supported FMI features
 

@@ -7,9 +7,11 @@ from zmq import ZMQError
 
 from communication.remote_controller import RemoteController
 from communication.telemetry_publisher import TelemetryPublisher
-from configuration import load_config, override
+from configuration import ReferencePose, load_config, override
 from controllers.factory import make_controller
 from main import run_benchmark
+from scenarios import load_track
+from scenarios.initial_pose import resolve_initial_pose
 
 
 def main():
@@ -41,6 +43,15 @@ def main():
         override(config, simulation=simulation, controller=settings, telemetry=telemetry).validate_timing(
             include_telemetry=telemetry.enabled,
         )
+        pose = config.initial_pose
+        if isinstance(pose, ReferencePose):
+            track = load_track(config.scenario.track_file, yaw_unit=config.scenario.yaw_unit)
+            initial_pose = resolve_initial_pose(pose, track)
+            print("Initialization mode: reference trajectory")
+            print(f"Reference index: {pose.reference_index}")
+        else:
+            initial_pose = resolve_initial_pose(pose)
+            print(f"Initialization mode: {'FMU default' if pose is None else 'explicit pose'}")
         with ExitStack() as stack:
             if settings.mode == "remote":
                 controller = RemoteController(
@@ -56,7 +67,7 @@ def main():
                 telemetry_callback=publisher.publish if publisher is not None else None,
                 dt_telemetry=telemetry.period if publisher is not None else None,
                 real_time=simulation.real_time, archive=simulation.fmu_path, duration=simulation.duration,
-                fmu_step=simulation.fmu_step, controller_period=settings.period, initial_pose=config.initial_pose,
+                fmu_step=simulation.fmu_step, controller_period=settings.period, initial_pose=initial_pose,
             )
     except (RuntimeError, ValueError, OSError, ZMQError) as error:
         parser.exit(1, f"{error}\n")
