@@ -116,6 +116,8 @@ class ControllerConfig:
     lateral: PurePursuitConfig = PurePursuitConfig()
     longitudinal: ProportionalSpeedConfig = ProportionalSpeedConfig()
 
+    startup_timeout: float = 30.0
+
     def __post_init__(self):
         if self.mode not in ("local", "remote"):
             raise ValueError("controller.mode must be local or remote")
@@ -123,6 +125,7 @@ class ControllerConfig:
         _endpoint("controller.endpoint", self.endpoint)
         _integer("controller.connection_timeout_ms", self.connection_timeout_ms, 2**31 - 1)
         _integer("controller.response_timeout_ms", self.response_timeout_ms, 2**31 - 1)
+        _number("controller.startup_timeout", self.startup_timeout, positive=True)
 
 
 @dataclass(frozen=True)

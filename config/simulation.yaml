@@ -20,6 +20,7 @@ model:
 # Execution mode and control tuning. Lookahead is in m and target speed in m/s.
 controller:
   mode: remote
+  startup_timeout: 30.0  # Wall-clock seconds to wait for the first command.
   lateral:
     type: pure_pursuit
     lookahead_distance: 8.0

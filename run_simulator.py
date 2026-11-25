@@ -58,12 +58,20 @@ def main():
             print(f"Initialization mode: {'FMU default' if pose is None else 'explicit pose'}")
         tracking_projection = TrackProjection(track) if track is not None else None
         with ExitStack() as stack:
+            startup_command = None
             if settings.mode == "remote":
                 controller = RemoteController(
                     settings.endpoint, connection_timeout_ms=settings.connection_timeout_ms,
                     response_timeout_ms=settings.response_timeout_ms,
                 )
                 stack.callback(controller.close)
+
+                def startup_command(state, publish_initial):
+                    print(f"Waiting for the first controller command at {settings.endpoint}", flush=True)
+                    try:
+                        return controller.wait_for_initial_command(state, settings.startup_timeout, publish_initial)
+                    except KeyboardInterrupt:
+                        parser.exit(130, "Simulation interrupted.\n")
             else:
                 controller = make_controller(settings, model_config=config.model, scenario=config.scenario, track=track)
             publisher = stack.enter_context(TelemetryPublisher(telemetry.endpoint)) if telemetry.enabled else None
@@ -74,6 +82,7 @@ def main():
                 tracking_projection=tracking_projection,
                 real_time=simulation.real_time, archive=simulation.fmu_path, duration=simulation.duration,
                 fmu_step=simulation.fmu_step, controller_period=settings.period, initial_pose=initial_pose,
+                startup_command=startup_command,
             )
     except (RuntimeError, ValueError, OSError, ZMQError) as error:
         parser.exit(1, f"{error}\n")
