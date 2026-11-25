@@ -34,12 +34,30 @@ The controller and acquisition periods both default to 20 ms. Controller communi
 
 Edit [config/logging.yaml](config/logging.yaml) to set `sample_period` in seconds and change the ordered `signals` mapping from internal names to CSV headers. Comment out entries with `#` to disable columns, reorder them to move columns, and edit aliases to rename them. If omitted, `sim_time` is inserted as the first column. Aliases label values in their existing units. The CSV mask applies only to the file.
 
-## Run
+## External student controller
 
-The example configuration runs the controller locally. Run the GUI and simulator in separate terminals. Starting the GUI first gives its subscription time to connect.
+Open the simulator repository and its sibling `student-controller` folder in separate VS Code windows. Keep the run settings in the simulator's `config/simulation.yaml` and the algorithm settings in the student's `config/controller.yaml`. Select `controller.mode: remote` and match the controller endpoint, model, track, and yaw units across both files. Edit the simulator YAML as needed for the run. Controller code and tuning stay in the student workspace.
+
+From the student workspace, use the simulator's environment.
 
 ```sh
+source ../autonomous-driving-unimore-sim/.venv/bin/activate
+python main.py --config config/controller.yaml
+```
+
+Run the GUI and simulator in separate terminals from the simulator workspace using the commands below. The simulator and external controller can start in either order, subject to `controller.startup_timeout` (30 seconds by default). See the [student guide](../student-controller/README.md) for the full setup.
+
+## Run
+
+Select `controller.mode: local` to run the built-in controller in the simulator process. Run the GUI and simulator in separate terminals. Starting the GUI first gives its subscription time to connect.
+
+```sh
+# GUI terminal
+source .venv/bin/activate
 python run_gui.py --config config/simulation.yaml
+
+# Simulator terminal
+source .venv/bin/activate
 python run_simulator.py --config config/simulation.yaml
 ```
 
