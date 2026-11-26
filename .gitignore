@@ -44,3 +44,10 @@ htmlcov/
 /config/models/*/*.yaml
 /config/models/*/*.yml
 !/config/models/example/model.yaml
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Local trajectory asset
+/assets/track.json
