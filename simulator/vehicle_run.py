@@ -46,7 +46,7 @@ def planar_initial_parameters(pose: PlanarPose | None):
 
 def run_vehicle(
     controller, csv_file, *, archive, duration, fmu_step, controller_period, initial_pose=None,
-    telemetry_callback=None, logging=None, real_time=False, tracking_projection=None,
+    telemetry_callback=None, logging=None, real_time=False, tracking_projection=None, startup_command=None,
 ):
     logging = logging or load_logging_config(None, fmu_step)
     signals, aliases = zip(*logging.columns)
@@ -62,17 +62,26 @@ def run_vehicle(
         csv = writer(stream, lineterminator="\n")
         csv.writerow((*aliases, *additional.values()))
 
+        def additional_values(outputs):
+            return {name: value if isfinite(value) else None
+                    for name in additional if (value := outputs[name]) is not None}
+
+        def publish(state, extra):
+            if additional:
+                telemetry_callback(state, additional_signals=extra)
+            else:
+                telemetry_callback(state)
+
         def acquire(state, outputs, tat_ms):
-            extra = {name: value if value is not None and isfinite(value) else None
-                     for name in additional if (value := outputs[name]) is not None}
+            extra = additional_values(outputs)
             timing_outputs = {name: outputs[name] for name in diagnostics}
             csv.writerow([*(csv_value(signal, state, timing_outputs, tat_ms) for signal in signals),
                           *(extra.get(name) for name in additional)])
             if telemetry_callback is not None:
-                if additional:
-                    telemetry_callback(state, additional_signals=extra)
-                else:
-                    telemetry_callback(state)
+                publish(state, extra)
+
+        def publish_initial(state, outputs):
+            publish(state, additional_values(outputs))
 
         engine = SimulationEngine(
             fmu,
@@ -85,6 +94,8 @@ def run_vehicle(
             dt_sample=logging.sample_period,
             real_time=real_time,
             tracking_projection=tracking_projection,
+            startup_command=startup_command,
+            startup_telemetry=publish_initial if telemetry_callback is not None else None,
         )
         result = engine.run(0.0, duration)
     tat_ms = result.tat_ms

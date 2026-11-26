@@ -79,6 +79,8 @@ class SimulationEngine:
         dt_sample: float | None = None,
         real_time: bool = False,
         tracking_projection: Callable[[float, float, float], TrackingError] | None = None,
+        startup_command: Callable[[VehicleState, Callable[[], None] | None], VehicleCommand] | None = None,
+        startup_telemetry: Callable[[VehicleState, dict], None] | None = None,
     ):
         """Accept a state mapping keyed by VehicleState fields other than sim_time.
 
@@ -95,6 +97,8 @@ class SimulationEngine:
             raise ValueError("Specify sample_callback and dt_sample together")
         self._sample_callback = sample_callback
         self._tracking_projection = tracking_projection
+        self._startup_command = startup_command
+        self._startup_telemetry = startup_telemetry
         self._sample_steps = (
             None if dt_sample is None else _step_count(dt_sample, dt_fmu, "dt_sample")
         )
@@ -147,14 +151,17 @@ class SimulationEngine:
     def _sample_due(self, step_index):
         return self._sample_steps is not None and step_index % self._sample_steps == 0
 
-    def _acquire(self, state, command, values, step_tat):
+    def _sample_state(self, state, command):
         pose = (state.com_x, state.com_y, state.yaw)
         metrics = {}
         if self._tracking_projection is not None and all(value is not None and isfinite(value) for value in pose):
             error = self._tracking_projection(*pose)
             metrics = dict(tracking_s=error.s, lateral_error=error.lateral_error,
                            heading_error=error.heading_error)
-        self._sample_callback(replace(state, applied_command=command, **metrics),
+        return replace(state, applied_command=command, **metrics)
+
+    def _acquire(self, state, command, values, step_tat):
+        self._sample_callback(self._sample_state(state, command),
                               {name: values[name] for name in self._output_names}, step_tat)
 
     def run(self, start_time: float, stop_time: float) -> SimulationResult:
@@ -164,16 +171,36 @@ class SimulationEngine:
 
         try:
             self._fmu.initialize(start_time, stop_time)
+            if self._startup_command is not None:
+                zero = VehicleCommand(0.0, 0.0, 0.0)
+                self._fmu.set_inputs({"throttle": zero.throttle, "brake": zero.brake, "steering": zero.steering})
+                names = (
+                    self._sample_read_names if self._sample_due(0) or self._startup_telemetry is not None
+                    else self._state_read_names
+                )
+                values = self._fmu.get_outputs(names)
+                state = self._make_state(start_time, values)
+                publish_initial = None
+                if self._startup_telemetry is not None:
+                    snapshot = self._sample_state(state, zero)
+                    outputs = {name: values[name] for name in self._output_names}
+
+                    def publish_initial():
+                        self._startup_telemetry(snapshot, outputs)
+
+                command = self._startup_command(state, publish_initial)
             loop_started = perf_counter()
             for index in range(n_steps):
                 sim_time = start_time + index * self._dt_fmu
                 controller_due = index % self._controller_steps == 0
                 sample_due = self._sample_due(index)
-                if controller_due or sample_due:
+                startup_complete = index == 0 and self._startup_command is not None
+                if not startup_complete and (controller_due or sample_due):
                     values = self._fmu.get_outputs(self._sample_read_names if sample_due else self._state_read_names)
                     state = self._make_state(sim_time, values)
                 if controller_due:
-                    command = self._controller.compute(sim_time, state)
+                    if not startup_complete:
+                        command = self._controller.compute(sim_time, state)
                     inputs = {
                         "throttle": command.throttle,
                         "brake": command.brake,

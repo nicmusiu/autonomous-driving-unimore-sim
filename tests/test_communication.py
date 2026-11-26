@@ -191,6 +191,55 @@ class CommunicationTests(TestCase):
         with self.assertRaisesRegex(ControllerCommunicationError, "connection is closed"):
             client.compute(0.04, vehicle_state(0.04))
 
+    def test_startup_retries_invalid_reply_and_uses_first_valid_command_at_time_zero(self):
+        hosted = Mock(spec=BaseController)
+        first = VehicleCommand(0.5, 0.0, 0.25)
+        next_command = VehicleCommand(0.0, 0.5, -0.25)
+        hosted.compute.side_effect = [ValueError("not ready"), first, next_command]
+        client = RemoteController(self.start_server(hosted, 3))
+        self.addCleanup(client.close)
+        samples = Mock()
+        startup_telemetry = Mock()
+        engine, fmu = self.make_engine(
+            client, sample_callback=samples, dt_sample=0.020,
+            startup_command=lambda state, publish: client.wait_for_initial_command(state, 2, publish),
+            startup_telemetry=startup_telemetry,
+        )
+        startup_telemetry.side_effect = lambda *_: fmu.step.assert_not_called()
+
+        engine.run(0.0, 0.021)
+
+        self.assertEqual([call.args[0] for call in hosted.compute.call_args_list], [0, 0, 0.020])
+        self.assertEqual([call.args[0].applied_command for call in samples.call_args_list],
+                         [first, next_command])
+        self.assertTrue(startup_telemetry.called)
+        for call in startup_telemetry.call_args_list:
+            self.assertEqual(call.args[0].sim_time, 0)
+            self.assertEqual(call.args[0].applied_command, VehicleCommand(0, 0, 0))
+        self.assertEqual([call.args[0]["steering"] for call in fmu.set_inputs.call_args_list],
+                         [0] + [first.steering] * 20 + [next_command.steering])
+
+    def test_startup_timeout_closes_socket_and_fmu_without_sampling_or_stepping(self):
+        reservation = self.enterContext(socket(AF_INET, SOCK_STREAM))
+        reservation.bind(("127.0.0.1", 0))
+        endpoint = f"tcp://127.0.0.1:{reservation.getsockname()[1]}"
+        client = RemoteController(endpoint)
+        self.addCleanup(client.close)
+        samples = Mock()
+        engine, fmu = self.make_engine(
+            client, sample_callback=samples, dt_sample=0.020,
+            startup_command=lambda state, publish: client.wait_for_initial_command(state, 0.15, publish),
+        )
+        started = monotonic()
+        with self.assertRaisesRegex(ControllerCommunicationError, "first controller command"):
+            engine.run(0.0, 0.020)
+        self.assertGreaterEqual(monotonic() - started, 0.15)
+        fmu.step.assert_not_called()
+        fmu.close.assert_called_once_with()
+        samples.assert_not_called()
+        with self.assertRaisesRegex(ControllerCommunicationError, "connection is closed"):
+            client.compute(0.0, vehicle_state(0.0))
+
     def test_server_error_is_reported_to_client(self):
         hosted = Mock(spec=BaseController)
         hosted.compute.side_effect = RuntimeError("controller failed")
