@@ -1,6 +1,8 @@
-# Unimore vehicle simulation
+# Unimore Vehicle Simulation
 
-Run a vehicle FMU with Pure Pursuit lateral control and proportional speed control. The simulator runs headless, optionally paced against wall-clock time. A separate read-only dashboard can display the reference track, vehicle pose, dynamics, and driver inputs.
+FMU-based vehicle simulation framework supporting both built-in and external controllers, real-time and unpaced execution, CSV data logging, and an optional telemetry dashboard.
+
+The built-in controller implements Pure Pursuit lateral control and proportional speed control. External controllers can be developed and executed independently of the simulator.
 
 ## Install
 
@@ -20,7 +22,7 @@ Edit [config/simulation.yaml](config/simulation.yaml) to select a run. Relative 
 
 | Section | Settings |
 | --- | --- |
-| `simulation` | `fmu_path`, `duration` in seconds, `fmu_step` in seconds, `real_time`, `csv`, `logging_file` |
+| `simulation` | `fmu_path`, `duration` in seconds, `real_time`, `csv`, `logging_file` |
 | `initial_pose` | Omit or use `null` for FMU defaults. Use `x`, `y` in meters and `yaw` in radians for an explicit pose. Use `reference_index` for a zero-based track point with yaw. |
 | `scenario` | `track_file` and optional `yaw_unit` (`rad` or `deg`) |
 | `model` | `model_file` with static vehicle parameters |
@@ -34,22 +36,9 @@ The controller and acquisition periods both default to 20 ms. Controller communi
 
 Edit [config/logging.yaml](config/logging.yaml) to set `sample_period` in seconds and change the ordered `signals` mapping from internal names to CSV headers. Comment out entries with `#` to disable columns, reorder them to move columns, and edit aliases to rename them. If omitted, `sim_time` is inserted as the first column. Aliases label values in their existing units. The CSV mask applies only to the file.
 
-## External controller
-
-Open the simulator repository and its sibling `autonomous-driving-unimore-control` folder in separate VS Code windows. Keep the run settings in the simulator's `config/simulation.yaml` and the algorithm settings in the controller project's `config/controller.yaml`. Select `controller.mode: remote` and match the controller endpoint, model, track, and yaw units across both files. Edit the simulator YAML as needed for the run. Controller code and tuning stay in the controller workspace.
-
-From the controller workspace, use the simulator's environment. Select proportional or PID speed control in the controller project's YAML.
-
-```sh
-source ../autonomous-driving-unimore-sim/.venv/bin/activate
-python main.py --config config/controller.yaml
-```
-
-Run the GUI and simulator in separate terminals from the simulator workspace using the commands below. The simulator and external controller can start in either order, subject to `controller.startup_timeout` (30 seconds by default). See the [controller project guide](../autonomous-driving-unimore-control/README.md) for the full setup.
-
 ## Run
 
-Select `controller.mode: local` to run the built-in controller in the simulator process. Run the GUI and simulator in separate terminals. Starting the GUI first gives its subscription time to connect.
+Select `controller.mode: local` to run the built-in controller in the simulator process. Run the GUI and simulator in separate terminals from the repository root. If the GUI does not work properly in the VS Code integrated terminal, use a standard system terminal.
 
 ```sh
 # GUI terminal
@@ -61,21 +50,18 @@ source .venv/bin/activate
 python run_simulator.py --config config/simulation.yaml
 ```
 
-For remote control, set `controller.mode: remote` in the YAML. The simulator and controller server can start in either order. To run the bundled controller server, use
+The dashboard provides three visualization modes:
 
-```sh
-python run_controller.py --config config/simulation.yaml
-```
+- Track Overview: displays the entire track.
+- Follow Vehicle: centers the view on the vehicle while maintaining global orientation.
+- Ego-centric: centers the view on the vehicle and rotates the track according to its heading.
 
-The simulator initializes at time zero with zero inputs and waits up to `controller.startup_timeout` wall-clock seconds for the first valid command. The GUI can receive the initial state during the wait. The FMU stays paused, CSV sampling begins with the active run, and Ctrl+C cancels the wait.
+Reset View restores the full track.
 
-With a configured track, the dashboard opens in Track Overview. Follow Vehicle keeps global orientation while centering on the car. Ego-centric rotates the track around the vehicle so the nose points up. Both follow modes preserve zoom. Reset View restores the full track. The dashboard shows telemetry freshness and works with both controller modes.
 
-With a configured track, the simulator measures signed lateral and heading errors at each acquisition even in headless runs with publishing disabled. The dashboard shows both errors when available. See the [acquisition and CSV conventions](docs/architecture.md#acquisition-and-csv).
+The simulator runs in real time by default. Set `simulation.real_time: false` in YAML for unpaced runs by default. Explicit `--no-real-time` and `--real-time` CLI flags override the YAML.
 
-The simulator runs in real time by default, with or without the dashboard. Set `simulation.real_time: false` in YAML for unpaced runs by default. Explicit `--no-real-time` and `--real-time` CLI flags override the YAML.
-
-For headless operation, run the simulator with telemetry disabled.
+For headless operation, run the simulator with telemetry disabled:
 
 ```sh
 python run_simulator.py --config config/simulation.yaml --no-telemetry
@@ -87,7 +73,7 @@ To run headless as fast as the FMU and controller allow:
 python run_simulator.py --config config/simulation.yaml --no-telemetry --no-real-time
 ```
 
-Use `--telemetry` to enable dashboard updates if publishing is disabled in YAML. Use `--csv results/run.csv` to choose an output path after creating the ignored `results/` directory. See [controller extension guidance](docs/architecture.md#extending-controllers) for adding lateral or longitudinal implementations.
+Use `--telemetry` to enable dashboard updates if publishing is disabled in YAML. Use `--csv results/run.csv` to choose an output path after creating the ignored `results/` directory.
 
 ## Plot CSV logs
 
@@ -97,6 +83,24 @@ python plotter.py simulation_results.csv
 ```
 
 See the [plotter guide](docs/plotter.md) for the expected CSV headers, figures, and timestep reference option.
+
+## External controller
+
+External controllers are developed in the separate [autonomous-driving-unimore-controller](https://github.com/nicmusiu/autonomous-driving-unimore-controller) repository. Set `controller.mode: remote` in `config/simulation.yaml` and ensure that the communication endpoints match.
+The simulator and controller have independent configuration files and vehicle parameters. 
+
+From the controller repository, activate the simulator's Python environment and run:
+
+```sh
+source (path-to-autonomous-driving-unimore-sim)/.venv/bin/activate
+python main.py
+```
+
+Launch the simulator and, optionally, the GUI using the commands in the Run section.
+
+The simulator and external controller can start in either order, subject to `controller.startup_timeout` (30 seconds by default). In remote mode, the FMU is initialized at time zero and remains paused until the first valid controller command is received. The GUI can display the initial state during this wait. CSV logging begins when the simulation starts. Press Ctrl+C to cancel the wait.
+
+See the controller repository for algorithm configuration and development instructions.
 
 ## Test
 
