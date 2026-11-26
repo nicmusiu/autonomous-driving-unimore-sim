@@ -18,8 +18,8 @@ signals:
   lateral_acceleration: "ay [m/s²]"
 
   # Powertrain
-  engine_speed: "rpm [rad/s]"
-  current_gear: "gear [1]"
+  # engine_speed: "rpm [rad/s]"
+  # current_gear: "gear [1]"
 
   # Wheel angular velocities
   # wheel_angular_velocities.1: "omega_fl [rad/s]"
@@ -67,10 +67,10 @@ additional_signals:
   # controlBus.wheel_4.tyreForces.fx: "Fx_rr [N]"
 
   # Lateral tire forces
-  # controlBus.wheel_1.tyreForces.fy: "Fy_fl [N]"
-  # controlBus.wheel_2.tyreForces.fy: "Fy_fr [N]"
-  # controlBus.wheel_3.tyreForces.fy: "Fy_rl [N]"
-  # controlBus.wheel_4.tyreForces.fy: "Fy_rr [N]"
+  controlBus.wheel_1.tyreForces.fy: "Fy_fl [N]"
+  controlBus.wheel_2.tyreForces.fy: "Fy_fr [N]"
+  controlBus.wheel_3.tyreForces.fy: "Fy_rl [N]"
+  controlBus.wheel_4.tyreForces.fy: "Fy_rr [N]"
 
   # Vertical tire forces
   controlBus.wheel_1.tyreForces.fz: "Fz_fl [N]"
@@ -84,11 +84,11 @@ additional_signals:
   controlBus.wheel_3.tyreForces.alpha: "alpha_rl [rad]"
   controlBus.wheel_4.tyreForces.alpha: "alpha_rr [rad]"
 
-  # Tire slip ratios
-  controlBus.wheel_1.tyreForces.kappa: "kappa_fl [1]"
-  controlBus.wheel_2.tyreForces.kappa: "kappa_fr [1]"
-  controlBus.wheel_3.tyreForces.kappa: "kappa_rl [1]"
-  controlBus.wheel_4.tyreForces.kappa: "kappa_rr [1]"
+  # # Tire slip ratios
+  # controlBus.wheel_1.tyreForces.kappa: "kappa_fl [1]"
+  # controlBus.wheel_2.tyreForces.kappa: "kappa_fr [1]"
+  # controlBus.wheel_3.tyreForces.kappa: "kappa_rl [1]"
+  # controlBus.wheel_4.tyreForces.kappa: "kappa_rr [1]"
 
   # Ride heights
   # vehicle.controlBus.chassisBus.rideHeight_1: "rh_fl [m]"
@@ -97,5 +97,5 @@ additional_signals:
   # vehicle.controlBus.chassisBus.rideHeight_4: "rh_rr [m]"
 
   # Front wheel steering angles
-  vehicle.frontAxle.leftLinkage.summary.phihub[3]: "delta_fl [rad]"
-  vehicle.frontAxle.rightLinkage.summary.phihub[3]: "delta_fr [rad]"
+  # vehicle.frontAxle.leftLinkage.summary.phihub[3]: "delta_fl [rad]"
+  # vehicle.frontAxle.rightLinkage.summary.phihub[3]: "delta_fr [rad]"
