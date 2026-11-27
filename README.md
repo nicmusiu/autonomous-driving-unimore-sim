@@ -48,6 +48,10 @@ python run_gui.py --config config/simulation.yaml
 # Simulator terminal
 source .venv/bin/activate
 python run_simulator.py --config config/simulation.yaml
+
+# Controller terminal
+source .venv/bin/activate
+python run_controller.py --config config/simulation.yaml
 ```
 
 The dashboard provides three visualization modes:

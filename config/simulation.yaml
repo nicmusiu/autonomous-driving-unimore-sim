@@ -19,7 +19,7 @@ model:
 
 # Execution mode and control tuning. Lookahead is in m and target speed in m/s.
 controller:
-  mode: remote
+  mode: local
   startup_timeout: 30.0  # Wall-clock seconds to wait for the first command.
   # local (basic) controller for sim debugging
   lateral:
