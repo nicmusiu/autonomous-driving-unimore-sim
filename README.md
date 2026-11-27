@@ -49,7 +49,7 @@ python run_gui.py --config config/simulation.yaml
 source .venv/bin/activate
 python run_simulator.py --config config/simulation.yaml
 
-# Controller terminal
+# Controller terminal (in remote mode only)
 source .venv/bin/activate
 python run_controller.py --config config/simulation.yaml
 ```
