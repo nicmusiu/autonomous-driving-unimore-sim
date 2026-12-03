@@ -17,13 +17,15 @@ _FMI_TYPES = {
 class FMUWrapper:
     """Manage one FMI 2.0 Co-Simulation instance and its communication time."""
 
-    def __init__(self, fmu_file, *, initial_parameters=None):
+    def __init__(self, fmu_file, *, initial_parameters=None, inputs=None):
         self._fmu_file = str(fmu_file)
         self._description = read_model_description(self._fmu_file)
         if self._description.fmiVersion != "2.0" or self._description.coSimulation is None:
             raise ValueError("Expected an FMI 2.0 Co-Simulation FMU")
         self._variables = {v.name: v for v in self._description.modelVariables}
         self._output_access = {}
+        self._input_access = {}
+        self._inputs = inputs
         self._directory = None
         self._fmu = None
         self._initialized = False
@@ -33,6 +35,14 @@ class FMUWrapper:
     def initialize(self, start_time, stop_time):
         if self._directory is not None:
             raise RuntimeError("Close the FMU before initializing it again")
+
+        for spec in self._inputs or ():
+            variable, suffix, convert = self._variable_access(spec.name)
+            if variable.causality != "input":
+                raise ValueError(f"FMU variable is not an input: {spec.name}")
+            if variable.type != spec.type:
+                raise ValueError(f"FMU input {spec.name} expects {variable.type}, configured as {spec.type}")
+            self._input_access[spec.name] = (variable.valueReference, suffix, convert)
 
         self._directory = TemporaryDirectory(prefix="vehicle-fmu-")
         try:
@@ -48,6 +58,7 @@ class FMUWrapper:
             fmu.setupExperiment(startTime=start_time, stopTime=stop_time)
             self._set_initial_parameters()
             fmu.enterInitializationMode()
+            self._write_inputs({spec.name: spec.default for spec in self._inputs or ()})
             fmu.exitInitializationMode()
             self._time = start_time
             self._initialized = True
@@ -95,16 +106,25 @@ class FMUWrapper:
     def set_inputs(self, inputs):
         """Write a dictionary of input names and values, grouped by FMI type."""
         self._require_initialized()
+        self._write_inputs(inputs)
+
+    def _write_inputs(self, inputs):
         groups = {}
         for name, value in inputs.items():
-            variable, suffix, convert = self._variable_access(name)
-            if variable.causality != "input":
-                raise ValueError(f"FMU variable is not an input: {name}")
+            if name not in self._input_access:
+                variable, suffix, convert = self._variable_access(name)
+                if variable.causality != "input":
+                    raise ValueError(f"FMU variable is not an input: {name}")
+                self._input_access[name] = (variable.valueReference, suffix, convert)
+            reference, suffix, convert = self._input_access[name]
             references, values = groups.setdefault(suffix, ([], []))
-            references.append(variable.valueReference)
+            references.append(reference)
             values.append(convert(value))
         for suffix, (references, values) in groups.items():
             getattr(self._fmu, f"set{suffix}")(references, values)
+
+    def has_variable(self, name):
+        return name in self._variables
 
     @property
     def time(self):

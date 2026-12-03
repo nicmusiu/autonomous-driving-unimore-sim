@@ -4,6 +4,7 @@ from math import isfinite
 import numpy as np
 
 from configuration import PlanarPose
+from models import load_model
 
 from .csv_logging import csv_value, load_logging_config
 from .fmu_wrapper import FMUWrapper
@@ -44,15 +45,34 @@ def planar_initial_parameters(pose: PlanarPose | None):
     }
 
 
+def _feedback_mapping(fmu):
+    def bus_signal(name):
+        return name if fmu.has_variable(name) else f"vehicle.{name}"
+
+    return {
+        **state_variables,
+        "engine_speed": bus_signal(state_variables["engine_speed"]),
+        "current_gear": bus_signal(state_variables["current_gear"]),
+        "wheel_angular_velocities": tuple(map(bus_signal, state_variables["wheel_angular_velocities"])),
+    }
+
+
 def run_vehicle(
     controller, csv_file, *, archive, duration, fmu_step, controller_period, initial_pose=None,
     telemetry_callback=None, logging=None, real_time=False, tracking_projection=None, startup_command=None,
+    model_file=None,
 ):
     logging = logging or load_logging_config(None, fmu_step)
     signals, aliases = zip(*logging.columns)
     additional = dict(logging.additional_signals)
     diagnostics = tuple(name for name in FMU_DIAGNOSTICS if name in signals)
-    fmu = FMUWrapper(archive, initial_parameters=planar_initial_parameters(initial_pose))
+    inputs = load_model(model_file).fmu_inputs if model_file is not None else None
+    fmu = FMUWrapper(archive, initial_parameters=planar_initial_parameters(initial_pose), inputs=inputs)
+    bindings = tuple((spec.name, spec.command) for spec in inputs or () if spec.command is not None)
+
+    def command_inputs(command):
+        return {name: value for name, field in bindings if (value := getattr(command, field)) is not None}
+
     if additional:
         try:
             fmu.prepare_outputs(additional)
@@ -88,7 +108,8 @@ def run_vehicle(
             controller,
             dt_fmu=fmu_step,
             dt_controller=controller_period,
-            state_variables=state_variables,
+            state_variables=_feedback_mapping(fmu),
+            command_inputs=command_inputs if inputs is not None else None,
             output_names=tuple(dict.fromkeys((*diagnostics, *additional))),
             sample_callback=acquire,
             dt_sample=logging.sample_period,

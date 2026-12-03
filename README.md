@@ -25,7 +25,7 @@ Edit [config/simulation.yaml](config/simulation.yaml) to select a run. Relative 
 | `simulation` | `fmu_path`, `duration` in seconds, `real_time`, `csv`, `logging_file` |
 | `initial_pose` | Omit or use `null` for FMU defaults. Use `x`, `y` in meters and `yaw` in radians for an explicit pose. Use `reference_index` for a zero-based track point with yaw. |
 | `scenario` | `track_file` and optional `yaw_unit` (`rad` or `deg`) |
-| `model` | `model_file` with static vehicle parameters |
+| `model` | `model_file` with static vehicle parameters and optional FMI input definitions |
 | `controller` | `mode` (`local` or `remote`), `period` in seconds, `endpoint`, `startup_timeout` in seconds (default 30), `connection_timeout_ms`, `response_timeout_ms`, and separate `lateral` and `longitudinal` settings |
 | `controller.lateral` | `type: pure_pursuit` and `lookahead_distance` in meters |
 | `controller.longitudinal` | `type: proportional`, `target_speed` in m/s, `kp_throttle` and `kp_brake` |

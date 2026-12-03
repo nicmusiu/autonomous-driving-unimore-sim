@@ -101,7 +101,8 @@ class CSVLoggingTests(TestCase):
                         controller_period=0.002, logging=logging, telemetry_callback=publish)
         fmu.prepare_outputs.assert_called_once()
         self.assertEqual(tuple(fmu.prepare_outputs.call_args.args[0]), ("Example.real", "Example.flag"))
-        self.assertEqual([item[0] for item in fmu.mock_calls[:2]], ["prepare_outputs", "initialize"])
+        calls = [item[0] for item in fmu.mock_calls]
+        self.assertLess(calls.index("prepare_outputs"), calls.index("initialize"))
         reads = [item.args[0] for item in fmu.get_outputs.call_args_list]
         self.assertEqual(sum("Example.real" in names and "Example.flag" in names for names in reads), 3)
         self.assertFalse(any("Example.disabled" in names for names in reads))

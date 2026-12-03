@@ -23,9 +23,15 @@ def vehicle_state(sim_time):
 class MessageTests(TestCase):
     def test_state_and_command_round_trip(self):
         state = vehicle_state(0.02)
-        command = VehicleCommand(1.0, 0.0, -0.25)
         self.assertEqual(decode_state(encode_state(state)), state)
-        self.assertEqual(decode_command(encode_command(state.sim_time, command)), (0.02, command))
+        for gear in (None, 2):
+            with self.subTest(gear=gear):
+                command = VehicleCommand(1.0, 0.0, -0.25, gear)
+                payload = encode_command(state.sim_time, command)
+                self.assertEqual(b'"gear"' in payload, gear is not None)
+                self.assertEqual(decode_command(payload), (0.02, command))
+                sample = replace(state, applied_command=command)
+                self.assertEqual(decode_state(encode_state(sample)), sample)
 
     def test_extended_state_round_trip_preserves_com_telemetry(self):
         state = replace(

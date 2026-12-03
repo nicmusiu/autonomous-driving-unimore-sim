@@ -38,6 +38,14 @@ class TireParameters:
 
 
 @dataclass(frozen=True)
+class FMUInput:
+    name: str
+    type: str
+    default: float | int
+    command: str | None = None
+
+
+@dataclass(frozen=True)
 class ModelData:
     """Static vehicle parameters in SI units, with chassis-local reference points."""
 
@@ -47,3 +55,4 @@ class ModelData:
     reference_points: ReferencePoints
     steering: SteeringParameters
     tires: TireParameters
+    fmu_inputs: tuple[FMUInput, ...] | None = None

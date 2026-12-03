@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import call, patch
 
+from models.model import FMUInput
 from simulator import FMUWrapper
 
 
@@ -16,6 +17,9 @@ class FMUWrapperTests(TestCase):
         ]
         variables.append(
             SimpleNamespace(name="speed", type="Real", valueReference=6, causality="local")
+        )
+        variables.append(
+            SimpleNamespace(name="wakeDistance[1]", type="Real", valueReference=7, causality="input")
         )
         for index, name in enumerate(
             ("vehicle.s_start", "vehicle.w_start", "vehicle.motion.yaw_start"), start=11
@@ -36,6 +40,35 @@ class FMUWrapperTests(TestCase):
         self.fmu = factory.return_value
         self.wrapper = FMUWrapper("vehicle.fmu")
         self.addCleanup(self.wrapper.close)
+
+    def test_configured_defaults_are_batched_in_initialization_mode(self):
+        wrapper = FMUWrapper("test.fmu", inputs=(
+            FMUInput("Real", "Real", 0.0),
+            FMUInput("Integer", "Integer", 1),
+            FMUInput("wakeDistance[1]", "Real", 1000.0),
+        ))
+        self.addCleanup(wrapper.close)
+        wrapper.initialize(0.0, 1.0)
+        self.assertEqual(self.fmu.mock_calls, [
+            call.instantiate(), call.setupExperiment(startTime=0.0, stopTime=1.0),
+            call.enterInitializationMode(), call.setReal([1, 7], [0.0, 1000.0]),
+            call.setInteger([2], [1]), call.exitInitializationMode(),
+        ])
+        wrapper.set_inputs({"Integer": 2})
+        self.fmu.setInteger.assert_called_with([2], [2])
+        self.fmu.setReal.assert_called_once()
+
+    def test_invalid_input_metadata_fails_before_extraction(self):
+        for name, kind, message in (
+            ("wakeDistance[2]", "Real", "not found"),
+            ("speed", "Real", "not an input"),
+            ("Integer", "Real", "expects Integer"),
+        ):
+            with self.subTest(name=name):
+                wrapper = FMUWrapper("test.fmu", inputs=(FMUInput(name, kind, 0),))
+                with self.assertRaisesRegex(ValueError, message):
+                    wrapper.initialize(0.0, 1.0)
+        self.extract.assert_not_called()
 
     def test_typed_io_and_step_timing(self):
         self.assertIsNone(self.wrapper.time)

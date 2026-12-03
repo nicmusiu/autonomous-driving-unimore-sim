@@ -74,6 +74,7 @@ class SimulationEngine:
         dt_fmu: float,
         dt_controller: float,
         state_variables,
+        command_inputs: Callable[[VehicleCommand], dict] | None = None,
         output_names=(),
         sample_callback: Callable[[VehicleState, dict, float | None], None] | None = None,
         dt_sample: float | None = None,
@@ -104,6 +105,7 @@ class SimulationEngine:
         )
         self._fmu = fmu
         self._controller = controller
+        self._command_inputs = command_inputs
         self._dt_fmu = dt_fmu
         self._real_time = real_time
         self._state_names = (
@@ -133,6 +135,11 @@ class SimulationEngine:
         self._state_read_names = tuple(names)
         self._output_names = tuple(output_names)
         self._sample_read_names = tuple(dict.fromkeys((*names, *self._output_names)))
+
+    def _map_command(self, command):
+        if self._command_inputs is not None:
+            return self._command_inputs(command)
+        return {name: getattr(command, name) for name in ("throttle", "brake", "steering")}
 
     def _make_state(self, sim_time, values):
         velocity, engine_speed, gear, *wheels = (values[name] for name in self._state_names)
@@ -172,8 +179,10 @@ class SimulationEngine:
         try:
             self._fmu.initialize(start_time, stop_time)
             if self._startup_command is not None:
-                zero = VehicleCommand(0.0, 0.0, 0.0)
-                self._fmu.set_inputs({"throttle": zero.throttle, "brake": zero.brake, "steering": zero.steering})
+                initial_command = None
+                if self._command_inputs is None:
+                    initial_command = VehicleCommand(0.0, 0.0, 0.0)
+                    self._fmu.set_inputs(self._map_command(initial_command))
                 names = (
                     self._sample_read_names if self._sample_due(0) or self._startup_telemetry is not None
                     else self._state_read_names
@@ -182,7 +191,7 @@ class SimulationEngine:
                 state = self._make_state(start_time, values)
                 publish_initial = None
                 if self._startup_telemetry is not None:
-                    snapshot = self._sample_state(state, zero)
+                    snapshot = self._sample_state(state, initial_command)
                     outputs = {name: values[name] for name in self._output_names}
 
                     def publish_initial():
@@ -201,11 +210,7 @@ class SimulationEngine:
                 if controller_due:
                     if not startup_complete:
                         command = self._controller.compute(sim_time, state)
-                    inputs = {
-                        "throttle": command.throttle,
-                        "brake": command.brake,
-                        "steering": command.steering,
-                    }
+                    inputs = self._map_command(command)
                 self._fmu.set_inputs(inputs)
                 if sample_due:
                     self._acquire(state, command, values, tat_ms[index - 1] if index else None)

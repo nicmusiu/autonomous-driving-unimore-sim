@@ -15,6 +15,7 @@ class CommandSample:
     throttle: float
     brake: float
     steering: float
+    gear: int | None = None
 
 
 _FEEDBACK_FIELDS = (
@@ -81,6 +82,8 @@ def encode_state(state: VehicleState | TelemetrySample, *, additional_signals=No
         if fields[name] is None or not isfinite(fields[name]):
             del fields[name]
     if command is not None:
+        if command.get("gear") is None:
+            command.pop("gear", None)
         fields["command"] = command
     return _encode(fields)
 
@@ -95,6 +98,8 @@ def decode_telemetry(payload: bytes) -> TelemetrySample:
         command = CommandSample(**{name: _number(value) for name, value in command_data.items()})
         if not (0 <= command.throttle <= 1 and 0 <= command.brake <= 1):
             raise ValueError("Expected normalized command pedals")
+        if command.gear is not None and (type(command.gear) is not int or not -(2**31) <= command.gear < 2**31):
+            raise ValueError("Expected a signed 32-bit integer command gear")
     state = TelemetrySample(**fields)
     extras = state.additional_signals
     if extras is not None:
@@ -135,7 +140,8 @@ def decode_state(payload: bytes) -> VehicleState:
 
 
 def encode_command(sim_time: float, command: VehicleCommand) -> bytes:
-    return _encode({"sim_time": sim_time, "command": asdict(command)})
+    fields = {name: value for name, value in asdict(command).items() if value is not None}
+    return _encode({"sim_time": sim_time, "command": fields})
 
 
 def encode_error(message: str) -> bytes:
