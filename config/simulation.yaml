@@ -60,4 +60,6 @@ collision:
   # friction_velocity_epsilon: 0.1
 
 gui:
+  view_mode: "3D"
+  vehicle_height: 1.1  # [m]
   show_collision_box: true

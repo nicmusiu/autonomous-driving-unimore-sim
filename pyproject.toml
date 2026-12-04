@@ -18,7 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 # The test suite uses unittest from the Python standard library.
 dev = []
-gui = ["PySide6>=6.8,<7", "pyqtgraph>=0.14,<0.15"]
+gui = ["PySide6>=6.8,<7", "pyqtgraph>=0.14,<0.15", "PyOpenGL>=3.1,<4"]
 plot = ["matplotlib"]
 
 [tool.setuptools]

@@ -9,6 +9,10 @@ if TYPE_CHECKING:
     from controllers import VehicleCommand
     from simulator.simulation_engine import VehicleState
 
+# Optional telemetry keys. The matrix is row-major and maps body vectors to world.
+POSE_HEIGHT = "pose.z"
+POSE_ROTATION = tuple(f"pose.rotation.{row}{col}" for row in (1, 2, 3) for col in (1, 2, 3))
+
 
 @dataclass(frozen=True)
 class CommandSample:

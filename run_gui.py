@@ -52,11 +52,16 @@ def main():
             window = TelemetryDashboard(
                 subscriber, history, refresh_rate=gui.refresh_rate, track=track, model=model,
                 walls=walls, show_collision_box=gui.show_collision_box,
+                view_mode=gui.view_mode, vehicle_height=gui.vehicle_height,
             )
             window.show()
             return app.exec()
     except (ValueError, ZMQError) as error:
         parser.error(str(error))
+    except ModuleNotFoundError as error:
+        if error.name == "OpenGL":
+            parser.error('Install 3D GUI dependencies with python -m pip install -e ".[gui]"')
+        raise
 
 
 if __name__ == "__main__":

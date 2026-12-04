@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 import pyqtgraph as pg
 
 from collision_engine import RectangleBody
+from communication.messages import POSE_HEIGHT
 from communication.telemetry_subscriber import TelemetrySubscriber
 from models import ModelData
 from scenarios import TrackData
@@ -44,6 +45,7 @@ class TelemetryDashboard(QWidget):
         self, subscriber: TelemetrySubscriber, history: TelemetryBuffer, *,
         refresh_rate=30.0, track: TrackData | None = None, model: ModelData | None = None,
         walls: CollisionWalls | None = None, show_collision_box: bool = False,
+        view_mode: str = "2D", vehicle_height: float = 1.1,
     ):
         super().__init__()
         self._subscriber = subscriber
@@ -85,6 +87,48 @@ class TelemetryDashboard(QWidget):
         overview.addLayout(position, stretch=4)
         position.addWidget(self._section("Vehicle Position"))
         self._add_camera_controls(position)
+        self._scene_3d = None
+        if view_mode == "3D":
+            from .scene_3d import Scene3D
+
+            self._scene_3d = Scene3D(track, walls, model, vehicle_height)
+            position.addWidget(self._scene_3d, stretch=1)
+        else:
+            self._init_2d(position, track, walls, model, show_collision_box)
+        self._pose_value = QLabel("X — m     Y — m     Heading —°")
+        position.addWidget(self._pose_value)
+
+        driver = QVBoxLayout()
+        overview.addLayout(driver, stretch=1)
+        driver.addWidget(self._section("Driver Inputs"))
+        self._driver_inputs = DriverInputs()
+        driver.addWidget(self._driver_inputs, stretch=1)
+
+        layout.addWidget(self._section("Vehicle Dynamics"))
+        metrics = QGridLayout()
+        metrics.setSpacing(6)
+        layout.addLayout(metrics)
+        self._speed_value = self._add_metric(metrics, 0, 0, "Vehicle speed [km/h]")
+        self._rpm_value = self._add_metric(metrics, 0, 1, "Engine speed [RPM]")
+        self._gear_value = self._add_metric(metrics, 0, 2, "Current gear")
+        self._time_value = self._add_metric(metrics, 0, 3, "Simulation time [s]")
+        self._dynamics_values = [
+            self._add_metric(metrics, 1, index, name)
+            for index, name in enumerate(("Lateral velocity [m/s]", "Yaw rate [deg/s]",
+                                          "Longitudinal accel. [g]", "Lateral accel. [g]"))
+        ]
+        self._lateral_error_value = self._add_metric(metrics, 0, 4, "Lateral Error [m]")
+        self._heading_error_value = self._add_metric(metrics, 1, 4, "Heading Error [deg]")
+        self._lateral_error_value.setText("N/A")
+        self._heading_error_value.setText("N/A")
+
+        self._set_camera("overview" if track is not None else "follow")
+        self._update_status()
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._refresh)
+        self._timer.start(round(1000 / refresh_rate))
+
+    def _init_2d(self, position, track, walls, model, show_collision_box):
         self._pose_plot = pg.PlotWidget(background="#151e2b")
         self._pose_plot.setAspectLocked(True)
         self._pose_plot.invertY(False)
@@ -129,38 +173,6 @@ class TelemetryDashboard(QWidget):
             self._collision_box_item.hide()
             self._pose_plot.addItem(self._collision_box_item, ignoreBounds=True)
         position.addWidget(self._pose_plot, stretch=1)
-        self._pose_value = QLabel("X — m     Y — m     Heading —°")
-        position.addWidget(self._pose_value)
-
-        driver = QVBoxLayout()
-        overview.addLayout(driver, stretch=1)
-        driver.addWidget(self._section("Driver Inputs"))
-        self._driver_inputs = DriverInputs()
-        driver.addWidget(self._driver_inputs, stretch=1)
-
-        layout.addWidget(self._section("Vehicle Dynamics"))
-        metrics = QGridLayout()
-        metrics.setSpacing(6)
-        layout.addLayout(metrics)
-        self._speed_value = self._add_metric(metrics, 0, 0, "Vehicle speed [km/h]")
-        self._rpm_value = self._add_metric(metrics, 0, 1, "Engine speed [RPM]")
-        self._gear_value = self._add_metric(metrics, 0, 2, "Current gear")
-        self._time_value = self._add_metric(metrics, 0, 3, "Simulation time [s]")
-        self._dynamics_values = [
-            self._add_metric(metrics, 1, index, name)
-            for index, name in enumerate(("Lateral velocity [m/s]", "Yaw rate [deg/s]",
-                                          "Longitudinal accel. [g]", "Lateral accel. [g]"))
-        ]
-        self._lateral_error_value = self._add_metric(metrics, 0, 4, "Lateral Error [m]")
-        self._heading_error_value = self._add_metric(metrics, 1, 4, "Heading Error [deg]")
-        self._lateral_error_value.setText("N/A")
-        self._heading_error_value.setText("N/A")
-
-        self._set_camera("overview" if track is not None else "follow")
-        self._update_status()
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._refresh)
-        self._timer.start(round(1000 / refresh_rate))
 
     def _add_camera_controls(self, layout):
         controls = QHBoxLayout()
@@ -206,13 +218,18 @@ class TelemetryDashboard(QWidget):
         self._set_camera("overview")
 
     def _set_camera(self, mode):
+        {"overview": self._overview_button, "follow": self._follow_button,
+         "ego": self._ego_button}[mode].setChecked(True)
+        if self._scene_3d is not None:
+            self._scene_3d.set_camera(mode)
+            if self._history.latest is not None:
+                self._scene_3d.place_vehicle(self._history.latest)
+            return
         view = self._pose_plot.getViewBox()
         if self._camera_mode in ("follow", "ego") and not view.state["autoRange"][0]:
             self._follow_size = view.viewRect().width()
         self._camera_mode = mode
         self._follow_pending = mode != "overview"
-        {"overview": self._overview_button, "follow": self._follow_button,
-         "ego": self._ego_button}[mode].setChecked(True)
         self._pose_plot.setLabel("bottom", "Right [m]" if mode == "ego" else "Global X [m]")
         self._pose_plot.setLabel("left", "Forward [m]" if mode == "ego" else "Global Y [m]")
         self._set_world_transform(QTransform())
@@ -323,15 +340,6 @@ class TelemetryDashboard(QWidget):
         self._draw_pose(samples)
 
     def _draw_pose(self, samples):
-        times = np.fromiter((sample.sim_time for sample in samples), dtype=float)
-        # Break the trajectory when simulation time resets.
-        connect = np.append(times[1:] >= times[:-1], False)
-        x = np.fromiter((sample.position_x for sample in samples), dtype=float)
-        y = np.fromiter((sample.position_y for sample in samples), dtype=float)
-        finite = np.isfinite(x) & np.isfinite(y)
-        pose_connect = connect & (finite & np.append(finite[1:], False))
-        self._trajectory.setData(x, y, connect=pose_connect)
-
         latest = samples[-1]
         position_x, position_y, yaw = latest.position_x, latest.position_y, latest.yaw
         fields = (
@@ -339,6 +347,28 @@ class TelemetryDashboard(QWidget):
             f"Y {position_y:.2f} m" if valid(position_y) else "Y — m",
             f"Heading {degrees(yaw):+.1f}°" if valid(yaw) else "Heading —°",
         )
+        times = np.fromiter((sample.sim_time for sample in samples), dtype=float)
+        x = np.fromiter((sample.position_x for sample in samples), dtype=float)
+        y = np.fromiter((sample.position_y for sample in samples), dtype=float)
+        finite = np.isfinite(x) & np.isfinite(y)
+        # A reset or a missing position breaks the line in either viewport.
+        continuous = times[1:] >= times[:-1]
+        if self._scene_3d is not None:
+            z_history = np.fromiter(((sample.additional_signals or {}).get(POSE_HEIGHT) for sample in samples),
+                                    dtype=float)
+            finite &= np.isfinite(z_history)
+            self._scene_3d.set_trajectory(np.column_stack((x, y, z_history)),
+                                          continuous & finite[:-1] & finite[1:])
+            if self._scene_3d.place_vehicle(latest):
+                z = latest.additional_signals[POSE_HEIGHT]
+                self._pose_value.setText("     ".join((*fields, f"Z {z:.2f} m")))
+            else:
+                self._pose_value.setText("Waiting for 3D pose telemetry")
+            return
+
+        pose_connect = np.append(continuous & finite[:-1] & finite[1:], False)
+        self._trajectory.setData(x, y, connect=pose_connect)
+
         self._pose_value.setText("     ".join(fields))
         if valid(position_x, position_y):
             self._position_dot.setData([position_x], [position_y])

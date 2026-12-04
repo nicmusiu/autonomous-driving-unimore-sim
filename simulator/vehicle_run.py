@@ -5,6 +5,7 @@ from math import atan2, isfinite
 import numpy as np
 
 from collision_engine import RectangleBody
+from communication.messages import POSE_HEIGHT, POSE_ROTATION
 from configuration import CollisionConfig, PlanarPose
 from models import load_model
 from scenarios.collision_walls import CollisionWalls
@@ -19,6 +20,13 @@ COLLISION_PORTS = tuple(f"{name}[{i}]" for name in ("collisionForces", "collisio
 _VELOCITY_SENSOR = "vehicle.body.sensors.velocitySensor"
 _SENSOR_FRAME = f"{_VELOCITY_SENSOR}.frame_a"
 _COM_POSITION = tuple(f"totalMass.r_cm_0[{i}]" for i in (1, 2, 3))
+_POSE_3D = {
+    POSE_HEIGHT: _COM_POSITION[2],
+    # FMI T maps world to body. Transpose it for the renderer's body-to-world transform.
+    **dict(zip(POSE_ROTATION, (
+        f"vehicle.motion.chassisFrame.R.T[{col},{row}]" for row in (1, 2, 3) for col in (1, 2, 3)
+    ), strict=True)),
+}
 _SENSOR_POSITION = tuple(f"{_SENSOR_FRAME}.r_0[{i}]" for i in (1, 2, 3))
 _SENSOR_ROTATION = tuple(f"{_SENSOR_FRAME}.R.T[{i},{j}]" for j in (1, 2, 3) for i in (1, 2, 3))
 _SENSOR_VELOCITY = tuple(f"{_VELOCITY_SENSOR}.v[{i}]" for i in (1, 2, 3))
@@ -124,7 +132,7 @@ def _collision_inputs(values, box, walls, contact_height_offset=0.0):
 def run_vehicle(
     controller, csv_file, *, archive, duration, fmu_step, controller_period, initial_pose=None,
     telemetry_callback=None, logging=None, real_time=False, tracking_projection=None, startup_command=None,
-    model_file=None, track=None, collision=CollisionConfig(),
+    model_file=None, track=None, collision=CollisionConfig(), publish_pose_3d=False,
 ):
     logging = logging or load_logging_config(None, fmu_step)
     signals, aliases = zip(*logging.columns)
@@ -139,6 +147,8 @@ def run_vehicle(
             raise ValueError("Collision load ports must be Real inputs reserved for collision loads")
         inputs = tuple(replace(spec, default=0.0) if spec.name in collision_ports else spec for spec in inputs)
     fmu = FMUWrapper(archive, initial_parameters=planar_initial_parameters(initial_pose), inputs=inputs)
+    pose_signals = (_POSE_3D if telemetry_callback is not None and publish_pose_3d
+                    and all(fmu.has_variable(name) for name in _POSE_3D.values()) else {})
     step_inputs = None
     step_output_names = ()
     if collision_ports:
@@ -179,8 +189,11 @@ def run_vehicle(
             return {name: value if isfinite(value) else None
                     for name in additional if (value := outputs[name]) is not None}
 
-        def publish(state, extra):
-            if additional:
+        def publish(state, extra, outputs):
+            if pose_signals:
+                extra.update({key: outputs[name] for key, name in pose_signals.items()
+                              if isfinite(outputs[name])})
+            if additional or pose_signals:
                 telemetry_callback(state, additional_signals=extra)
             else:
                 telemetry_callback(state)
@@ -191,10 +204,10 @@ def run_vehicle(
             csv.writerow([*(csv_value(signal, state, timing_outputs, tat_ms) for signal in signals),
                           *(extra.get(name) for name in additional)])
             if telemetry_callback is not None:
-                publish(state, extra)
+                publish(state, extra, outputs)
 
         def publish_initial(state, outputs):
-            publish(state, additional_values(outputs))
+            publish(state, additional_values(outputs), outputs)
 
         engine = SimulationEngine(
             fmu,
@@ -205,7 +218,7 @@ def run_vehicle(
             command_inputs=command_inputs if inputs is not None else None,
             step_inputs=step_inputs,
             step_output_names=step_output_names,
-            output_names=tuple(dict.fromkeys((*diagnostics, *additional))),
+            output_names=tuple(dict.fromkeys((*diagnostics, *additional, *pose_signals.values()))),
             sample_callback=acquire,
             dt_sample=logging.sample_period,
             real_time=real_time,

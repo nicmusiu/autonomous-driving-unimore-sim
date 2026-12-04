@@ -164,6 +164,8 @@ class GUIConfig:
     history_size: int = 2000
     stale_after: float = 1.0
     show_collision_box: bool = False
+    view_mode: str = "2D"
+    vehicle_height: float = 1.1
 
     def __post_init__(self):
         # Qt timers accept signed 32-bit milliseconds with a minimum interval of 1 ms.
@@ -171,6 +173,9 @@ class GUIConfig:
         _integer("gui.history_size", self.history_size)
         _number("gui.stale_after", self.stale_after, positive=True)
         _boolean("gui.show_collision_box", self.show_collision_box)
+        if self.view_mode not in ("2D", "3D"):
+            raise ValueError('gui.view_mode must be "2D" or "3D"')
+        _number("gui.vehicle_height", self.vehicle_height, positive=True)
 
 
 @dataclass(frozen=True)
