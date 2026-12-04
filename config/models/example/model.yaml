@@ -36,13 +36,19 @@ reference_points:
 
 # Steering-wheel to road-wheel ratio [1] and configured command limits [rad].
 steering:
-  ratio: 1.0
+  ratio: 0.1
   command_min: -1.0
   command_max: 1.0
 
 # Unloaded tire radius [m].
 tires:
   unloaded_radius: 0.35
+
+# Illustrative collision envelope [m]. Offsets point from the CoM to the box center.
+collision_box:
+  length: 5.2
+  width: 1.95
+  offset_x: 0.25
 
 # FMI 2.0 input ports for the four-brake export.
 fmu_inputs:

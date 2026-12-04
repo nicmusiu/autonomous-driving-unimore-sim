@@ -20,7 +20,7 @@ class VehicleItem(QGraphicsItem):
         geometry = model.geometry if model else None
         front = model.reference_points.front_axle if model else (0, 0, 0)
         com = model.reference_points.center_of_mass if model else (-1.3, 0, 0)
-        # The drawing locates axle centers at x=100/380 and wheels at y=44/164.
+        # EAV24 axle centers are at x=122.5/484.5, with a mean track span of 177.5 pixels.
         # Without a model, use nominal dimensions for the illustrative car.
         sx = (geometry.wheelbase if geometry else 3.115) / 362.0
         sy = ((geometry.front_track + geometry.rear_track) / 2 if geometry else 1.65) / 177.5

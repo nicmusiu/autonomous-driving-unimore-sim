@@ -34,13 +34,31 @@ An optional `command` binds a port to `steering`, `throttle`, `brake`, or `gear`
 
 ## Coordinate conventions and limitations
 
-Chassis axes are +X forward, +Y left and +Z up. Velocity feedback refers to the chassis origin, which is the nominal front axle reference. The rear axle midpoint is measured from the rear wheel centers. The dashboard shows total center of mass and its trajectory. That point has a physical offset from the chassis origin.
+Chassis axes are +X forward, +Y left and +Z up. Velocity feedback uses the vehicle export's local velocity sensor. The sensor in the four-brake collision export is mounted near the vehicle CoM. The rear axle midpoint is measured from the rear wheel centers. The dashboard shows total center of mass and its trajectory. That point has a physical offset from the chassis origin.
 
 The SVG car is anchored at the CoM and scaled by the configured wheelbase and mean axle track width. Its bodywork and overhangs are illustrative. When no model is configured, the GUI uses illustrative dimensions. If heading is unavailable, the car is hidden and the ego-centric view holds its last valid pose.
 
 Reference initialization places the chassis origin at the selected track point with its stored yaw. The existing mapping from XY and yaw to road-relative FMI parameters assumes the current flat, ground-aligned road and a shared global reference frame. An arbitrary road can require a different mapping. Track geometry is displayed directly in the same XY frame with equal axis scaling.
 
 Keep proprietary archives, original tracks and private model files local. Git ignore rules and packaging exclusions protect these assets. Use synthetic values in code, tests and documentation.
+
+## Standalone collision engine
+
+`collision_engine.RectangleBody` describes an oriented box with its length and width in meters, a global CoM position and velocity, and counterclockwise yaw and yaw rate in radians and radians per second. Its optional `center_offset` points from the CoM to the geometric center in body axes (+X forward, +Y left). Zero velocity and yaw rate describe a static obstacle.
+
+`detect_contact(a, b)` returns the SAT normal, minimum separating distance and area centroid of the intersection. Edge and corner touches have zero contact area. If several directions share the minimum separating distance, the first SAT axis attaining that distance wins. The normal points in the direction of B's reaction force.
+
+`resolve_collision` returns global forces in newtons and moments about each CoM in newton-meters. At the intersection centroid, it uses both linear and angular motion to compute the contact velocity of B relative to A. The normal force follows the MATLAB law `max(0, stiffness * penetration - damping * normal_speed)`. Sliding friction adds `-friction_coefficient * normal_force * tanh(tangential_speed / friction_velocity_epsilon)` along the tangent `(-normal_y, normal_x)` on B, with the opposite force on A. The moment about each CoM uses the total contact force. The velocity regularization is in m/s. A friction coefficient of zero gives the normal-only response.
+
+## Static collision walls
+
+When `collision.enabled` is set, the simulator and GUI each build a `CollisionWalls` index once at startup for their own process, using only the track's ordered `Xr` and `Yr` coordinates. Each nonzero segment produces one rectangle whose inner face lies along the boundary and whose thickness extends to the right of traversal. The circuit closes from the last point to the first, with a repeated closing point used only once. At left turns the rectangles extend along their tangents to meet at the outside corner. Right-turn rectangles already overlap. The original points and segment order are preserved.
+
+The index caches wall rectangles, their polygons, and their axis-aligned bounds in a 5 m grid. `nearby(vehicle)` returns overlapping broad-phase candidates and `resolve(vehicle)` uses SAT and the configured normal and friction parameters for individual vehicle-to-wall contacts. Wall polygons are rendered as one grey graphics item that follows the camera. Enable `gui.show_collision_box` to display the vehicle rectangle. Both processes use the model's `collision_box` length, width and optional CoM-relative `offset_x` and `offset_y`.
+
+The simulator evaluates wall contacts at every FMU communication point before `doStep`, sharing reads with the controller and acquisition when their deadlines coincide. The vehicle adapter uses the total vehicle CoM position and chassis heading for the rectangle. It rotates the FMU velocity sensor's local linear and angular velocities into world axes, then uses rigid-body transport from the sensor origin to the total CoM. The adapter writes world-frame `collisionForces[1:3]` and `collisionTorques[1:3]` to the FMU. It writes zeros when contact ends or collision response is disabled. A model without collision ports follows the legacy step path. Additional CSV signals that read FMU input ports retain their pre-write sampling order.
+
+The adapter averages world force and CoM moment over wall contacts with positive normal force before translating the moment to the actuator. The configured `collision.contact_height_offset` is measured in meters along world Z from the vehicle CoM. With horizontal contact forces, the offset contributes `Mx = -offset * Fy` and `My = offset * Fx` about the CoM. An offset of zero gives the yaw-only CoM moment. The actuator still receives the full moment translated by the three-dimensional CoM-to-actuator separation. Overlaps with zero normal force leave the average unchanged. The mean can change abruptly when a contact enters or leaves the active set.
 
 ## Tracking errors
 

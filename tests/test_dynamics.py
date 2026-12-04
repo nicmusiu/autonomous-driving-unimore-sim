@@ -174,7 +174,7 @@ class DynamicsTests(TestCase):
             self.assertEqual(window._driver_inputs.angle.text(), "—")
             window._refresh()
             self.assertTrue(window._marker.isVisible())
-            nose = window._marker.mapToParent(QPointF(461, 104))
+            nose = window._marker.mapToParent(QPointF(550, 115))
             self.assertAlmostEqual(nose.x(), 10.0)
             self.assertGreater(nose.y(), 20.0)
             view = window._pose_plot.getViewBox()

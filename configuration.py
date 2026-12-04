@@ -163,12 +163,34 @@ class GUIConfig:
     refresh_rate: float = 30.0
     history_size: int = 2000
     stale_after: float = 1.0
+    show_collision_box: bool = False
 
     def __post_init__(self):
         # Qt timers accept signed 32-bit milliseconds with a minimum interval of 1 ms.
         _number("gui.refresh_rate", self.refresh_rate, minimum=1000 / (2**31 - 1), maximum=1000)
         _integer("gui.history_size", self.history_size)
         _number("gui.stale_after", self.stale_after, positive=True)
+        _boolean("gui.show_collision_box", self.show_collision_box)
+
+
+@dataclass(frozen=True)
+class CollisionConfig:
+    enabled: bool = False
+    stiffness: float = 1e6
+    damping: float = 1e4
+    wall_thickness: float = 0.5
+    friction_coefficient: float = 0.0
+    friction_velocity_epsilon: float = 0.1
+    contact_height_offset: float = 0.0
+
+    def __post_init__(self):
+        _boolean("collision.enabled", self.enabled)
+        _number("collision.stiffness", self.stiffness, minimum=0)
+        _number("collision.damping", self.damping, minimum=0)
+        _number("collision.wall_thickness", self.wall_thickness, positive=True)
+        _number("collision.friction_coefficient", self.friction_coefficient, minimum=0)
+        _number("collision.friction_velocity_epsilon", self.friction_velocity_epsilon, positive=True)
+        _number("collision.contact_height_offset", self.contact_height_offset)
 
 
 @dataclass(frozen=True)
@@ -195,6 +217,7 @@ class Configuration:
     gui: GUIConfig = GUIConfig()
     scenario: ScenarioConfig | None = None
     model: ModelConfig | None = None
+    collision: CollisionConfig = CollisionConfig()
 
     def validate_timing(self):
         step = self.simulation.fmu_step
@@ -265,6 +288,7 @@ def load_config(path=None, *, validate_timing=True):
             GUIConfig(**_object(root.get("gui", {}), "gui", GUIConfig)),
             scenario,
             model,
+            CollisionConfig(**_object(root.get("collision", {}), "collision", CollisionConfig)),
         )
         if validate_timing:
             config.validate_timing()

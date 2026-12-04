@@ -7,6 +7,7 @@ from communication.telemetry_subscriber import TelemetrySubscriber
 from configuration import load_config, override
 from models import load_model
 from scenarios import load_track
+from scenarios.collision_walls import CollisionWalls
 from visualization.telemetry_buffer import TelemetryBuffer
 
 
@@ -28,6 +29,14 @@ def main():
             if config.scenario is not None else None
         )
         model = load_model(config.model.model_file) if config.model is not None else None
+        collision = config.collision
+        walls = (
+            CollisionWalls(track.x_right, track.y_right, collision.wall_thickness,
+                           stiffness=collision.stiffness, damping=collision.damping,
+                           friction_coefficient=collision.friction_coefficient,
+                           friction_velocity_epsilon=collision.friction_velocity_epsilon)
+            if track is not None and collision.enabled else None
+        )
         from PySide6.QtWidgets import QApplication
         from visualization.dashboard import TelemetryDashboard
     except ValueError as error:
@@ -40,7 +49,10 @@ def main():
     app = QApplication([])
     try:
         with TelemetrySubscriber(telemetry.endpoint) as subscriber:
-            window = TelemetryDashboard(subscriber, history, refresh_rate=gui.refresh_rate, track=track, model=model)
+            window = TelemetryDashboard(
+                subscriber, history, refresh_rate=gui.refresh_rate, track=track, model=model,
+                walls=walls, show_collision_box=gui.show_collision_box,
+            )
             window.show()
             return app.exec()
     except (ValueError, ZMQError) as error:

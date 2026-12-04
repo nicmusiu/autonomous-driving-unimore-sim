@@ -5,7 +5,8 @@ from pathlib import Path
 from yaml_config import read_yaml
 
 from .model import (
-    FMUInput, MassProperties, ModelData, ReferencePoints, SteeringParameters, TireParameters, VehicleGeometry,
+    CollisionBox, FMUInput, MassProperties, ModelData, ReferencePoints, SteeringParameters, TireParameters,
+    VehicleGeometry,
 )
 
 
@@ -37,9 +38,9 @@ def _number(value, label):
     raise ValueError(f"{label} must be a finite number")
 
 
-def _numbers(data, schema, label, *, signed=()):
+def _numbers(data, schema, label, *, signed=(), optional=()):
     result = {}
-    for name, value in _object(data, schema, label).items():
+    for name, value in _object(data, schema, label, optional=optional).items():
         field = f"{label}.{name}"
         number = _number(value, field)
         if name not in signed and number <= 0:
@@ -108,7 +109,7 @@ def load_model(path) -> ModelData:
     """Load a vehicle model YAML file without changing the supplied parameters."""
     path = Path(path)
     try:
-        data = _object(read_yaml(path), ModelData, "model", optional=("fmu_inputs",))
+        data = _object(read_yaml(path), ModelData, "model", optional=("fmu_inputs", "collision_box"))
         name = data["name"]
         if not isinstance(name, str) or not name.strip():
             raise ValueError("model.name must be a nonempty string")
@@ -131,6 +132,10 @@ def load_model(path) -> ModelData:
         _validate_geometry(geometry, points)
         input_config = data.get("fmu_inputs")
         inputs = _fmu_inputs(input_config) if input_config is not None else None
-        return ModelData(name, geometry, mass, points, steering, tires, inputs)
+        box = data.get("collision_box")
+        if box is not None:
+            box = _numbers(box, CollisionBox, "collision_box", signed=("offset_x", "offset_y"),
+                           optional=("offset_x", "offset_y"))
+        return ModelData(name, geometry, mass, points, steering, tires, inputs, box)
     except (OSError, ValueError) as error:
         raise ValueError(f"Invalid vehicle model {path}: {error}") from error

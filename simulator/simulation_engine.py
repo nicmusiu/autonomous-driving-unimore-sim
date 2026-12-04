@@ -50,12 +50,12 @@ class VehicleState:
 
     @property
     def vx(self) -> float:
-        """Chassis-origin longitudinal velocity resolved in chassis axes."""
+        """Longitudinal velocity feedback in vehicle axes."""
         return self.longitudinal_velocity
 
     @property
     def vy(self) -> float | None:
-        """Chassis-origin lateral velocity resolved in chassis axes."""
+        """Lateral velocity feedback in vehicle axes."""
         return self.lateral_velocity
 
 
@@ -75,6 +75,8 @@ class SimulationEngine:
         dt_controller: float,
         state_variables,
         command_inputs: Callable[[VehicleCommand], dict] | None = None,
+        step_inputs: Callable[[dict], dict] | None = None,
+        step_output_names=(),
         output_names=(),
         sample_callback: Callable[[VehicleState, dict, float | None], None] | None = None,
         dt_sample: float | None = None,
@@ -89,6 +91,7 @@ class SimulationEngine:
         Map rear_wheel_centers to the (X, Y) FMU names of each rear wheel.
         If configured, acquisition starts at initialization and runs at each
         aligned communication point, including the final point if aligned.
+        Step inputs use fresh step_output_names at every FMU step.
         With real_time enabled, wait for each completed step's wall-clock deadline.
         """
         if not isfinite(dt_fmu) or dt_fmu <= 0:
@@ -106,6 +109,8 @@ class SimulationEngine:
         self._fmu = fmu
         self._controller = controller
         self._command_inputs = command_inputs
+        self._step_inputs = step_inputs
+        self._step_read_names = tuple(step_output_names)
         self._dt_fmu = dt_fmu
         self._real_time = real_time
         self._state_names = (
@@ -132,9 +137,9 @@ class SimulationEngine:
         names = dict.fromkeys(
             (*self._state_names, *self._feedback_names.values(), *self._yaw_names, *self._rear_wheel_names)
         )
-        self._state_read_names = tuple(names)
+        self._state_read_names = tuple(dict.fromkeys((*names, *self._step_read_names)))
         self._output_names = tuple(output_names)
-        self._sample_read_names = tuple(dict.fromkeys((*names, *self._output_names)))
+        self._sample_read_names = tuple(dict.fromkeys((*self._state_read_names, *self._output_names)))
 
     def _map_command(self, command):
         if self._command_inputs is not None:
@@ -207,11 +212,13 @@ class SimulationEngine:
                 if not startup_complete and (controller_due or sample_due):
                     values = self._fmu.get_outputs(self._sample_read_names if sample_due else self._state_read_names)
                     state = self._make_state(sim_time, values)
+                elif not startup_complete and self._step_read_names:
+                    values = self._fmu.get_outputs(self._step_read_names)
                 if controller_due:
                     if not startup_complete:
                         command = self._controller.compute(sim_time, state)
                     inputs = self._map_command(command)
-                self._fmu.set_inputs(inputs)
+                self._fmu.set_inputs(inputs if self._step_inputs is None else {**inputs, **self._step_inputs(values)})
                 if sample_due:
                     self._acquire(state, command, values, tat_ms[index - 1] if index else None)
                 tat_ms[index] = self._fmu.step(self._dt_fmu)

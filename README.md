@@ -30,6 +30,7 @@ Edit [config/simulation.yaml](config/simulation.yaml) to select a run. Relative 
 | `controller.lateral` | `type: pure_pursuit` and `lookahead_distance` in meters |
 | `controller.longitudinal` | `type: proportional`, `target_speed` in m/s, `kp_throttle` and `kp_brake` |
 | `controller.gear_controller` | `enabled`, `n_gears`, RPM thresholds `rpm_up` and `rpm_down`, and `min_shift_time` in simulation seconds |
+| `collision` | `enabled`, normal contact `stiffness` and `damping` in SI units, right-boundary `wall_thickness` in meters, `friction_coefficient`, `friction_velocity_epsilon` in m/s, and `contact_height_offset` in meters relative to the vehicle CoM |
 | `telemetry` | `enabled`, `endpoint` |
 | `gui` | `refresh_rate` in Hz, `history_size` in received samples |
 

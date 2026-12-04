@@ -153,7 +153,7 @@ class TrackVisualizationTests(TestCase):
             self.assertEqual(window._heading_error_value.text(), "+45.00")
             self.assertEqual(window._driver_inputs._throttle[0].value(), 60)
             self.assertTrue(window._marker.isVisible())
-            self.assertAlmostEqual(window._marker.mapToParent(QPointF(461, 104)).x(), 410)
+            self.assertAlmostEqual(window._marker.mapToParent(QPointF(550, 115)).x(), 410)
 
             window._follow_button.click()
             self.assertAlmostEqual(view.viewRect().width(), 100, delta=1)
@@ -180,7 +180,7 @@ class TrackVisualizationTests(TestCase):
             publish(3.2, 430, 810, -pi + 0.01)
             after_wrap = items["Reference"].mapToParent(QPointF(400, 800))
             self.assertLess((after_wrap - before_wrap).manhattanLength(), 1)
-            nose = window._marker.mapToParent(QPointF(461, 104))
+            nose = window._marker.mapToParent(QPointF(550, 115))
             self.assertAlmostEqual(nose.x(), 0)
             self.assertGreater(nose.y(), 0)
             self.assertEqual(items["Left boundary"].transform(), window._trajectory.transform())
@@ -208,6 +208,43 @@ class TrackVisualizationTests(TestCase):
             np.testing.assert_array_equal(items[name].getData(), expected)
 
     @skipUnless(find_spec("PySide6") and find_spec("pyqtgraph"), "Optional GUI dependencies are unavailable")
+    def test_collision_overlay_uses_engine_geometry_and_camera_transform(self):
+        from math import pi
+        from types import SimpleNamespace
+
+        from pyqtgraph import mkQApp
+
+        from collision_engine import RectangleBody
+        from scenarios.collision_walls import CollisionWalls
+        from visualization.dashboard import TelemetryDashboard
+        from visualization.telemetry_buffer import TelemetryBuffer
+
+        app = mkQApp()
+        walls = CollisionWalls([0, 4, 4, 0], [0, 0, 4, 4])
+        model = load_model(Path(__file__).resolve().parents[1] / "config/models/example/model.yaml")
+        window = TelemetryDashboard(Mock(), TelemetryBuffer(), model=model, walls=walls, show_collision_box=True)
+        window._timer.stop()
+        self.addCleanup(window.close)
+        wall_item = window._world_items[-1]
+        vertex = wall_item.path().elementAt(0)
+        self.assertEqual((vertex.x, vertex.y), walls.polygons[0][0])
+        sample = SimpleNamespace(position_x=10, position_y=12, yaw=pi / 3)
+        window._update_camera(sample)
+        box = model.collision_box
+        body = RectangleBody((10, 12), box.length, box.width, yaw=sample.yaw,
+                             center_offset=(box.offset_x, box.offset_y))
+        item = window._collision_box_item
+        vertex = item.path().elementAt(0)
+        from PySide6.QtCore import QPointF
+        np.testing.assert_allclose(item.mapToParent(QPointF(vertex.x, vertex.y)).toTuple(), body.corners()[0])
+        window._set_camera("ego")
+        window._update_camera(sample)
+        self.assertEqual(wall_item.transform(), window._world_transform)
+        window._update_camera(None)
+        self.assertFalse(item.isVisible())
+        app.processEvents()
+
+    @skipUnless(find_spec("PySide6") and find_spec("pyqtgraph"), "Optional GUI dependencies are unavailable")
     def test_svg_vehicle_geometry_and_com_anchor(self):
         with patch.dict("os.environ", {"QT_QPA_PLATFORM": "offscreen"}):
             from PySide6.QtCore import QPointF
@@ -221,14 +258,14 @@ class TrackVisualizationTests(TestCase):
             self.assertTrue(item._svg.isValid())
             width = (model.geometry.front_track + model.geometry.rear_track) / 2
             com_x, com_y, _ = model.reference_points.center_of_mass
-            # The current artwork uses a nominal 150-pixel track span.
-            anchor = QPointF(380 + com_x * 280 / model.geometry.wheelbase, 104 - com_y * 150 / width)
+            # The EAV24 artwork uses a 362-pixel wheelbase and 177.5-pixel mean track span.
+            anchor = QPointF(484.5 + com_x * 362 / model.geometry.wheelbase, 115 - com_y * 177.5 / width)
             for yaw, expected in ((0, (-com_x, -com_y)), (pi / 2, (com_y, -com_x)), (-pi / 2, (-com_y, com_x))):
                 item.place(11, 23, yaw, QTransform())
-                front = item.mapToParent(QPointF(380, 104))
-                rear = item.mapToParent(QPointF(100, 104))
-                left = item.mapToParent(QPointF(380, 29))
-                right = item.mapToParent(QPointF(380, 179))
+                front = item.mapToParent(QPointF(484.5, 115))
+                rear = item.mapToParent(QPointF(122.5, 115))
+                left = item.mapToParent(QPointF(484.5, 26.25))
+                right = item.mapToParent(QPointF(484.5, 203.75))
                 self.assertAlmostEqual((front - rear).manhattanLength(), model.geometry.wheelbase)
                 self.assertAlmostEqual((left - right).manhattanLength(), width)
                 np.testing.assert_allclose((front.x() - 11, front.y() - 23), expected, atol=1e-12)

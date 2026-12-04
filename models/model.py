@@ -46,6 +46,14 @@ class FMUInput:
 
 
 @dataclass(frozen=True)
+class CollisionBox:
+    length: float
+    width: float
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+
+
+@dataclass(frozen=True)
 class ModelData:
     """Static vehicle parameters in SI units, with chassis-local reference points."""
 
@@ -56,3 +64,4 @@ class ModelData:
     steering: SteeringParameters
     tires: TireParameters
     fmu_inputs: tuple[FMUInput, ...] | None = None
+    collision_box: CollisionBox | None = None

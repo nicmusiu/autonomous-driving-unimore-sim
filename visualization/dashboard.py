@@ -3,20 +3,33 @@ from time import monotonic
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QTransform
+from PySide6.QtGui import QPainterPath, QTransform
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QRadioButton, QVBoxLayout, QWidget,
+    QFrame, QGraphicsPathItem, QGridLayout, QHBoxLayout, QLabel, QPushButton, QRadioButton, QVBoxLayout, QWidget,
 )
 
 import pyqtgraph as pg
 
+from collision_engine import RectangleBody
 from communication.telemetry_subscriber import TelemetrySubscriber
 from models import ModelData
 from scenarios import TrackData
+from scenarios.collision_walls import CollisionWalls
 from .driver_inputs import DriverInputs
 from .dynamics import acceleration_g, engine_rpm, speed_kmh, valid
 from .telemetry_buffer import TelemetryBuffer, TelemetryStatus
 from .vehicle_item import VehicleItem
+
+
+def _polygon_path(polygons):
+    path = QPainterPath()
+    path.setFillRule(Qt.FillRule.WindingFill)
+    for polygon in polygons:
+        path.moveTo(*polygon[0])
+        for vertex in polygon[1:]:
+            path.lineTo(*vertex)
+        path.closeSubpath()
+    return path
 
 
 class TelemetryDashboard(QWidget):
@@ -30,6 +43,7 @@ class TelemetryDashboard(QWidget):
     def __init__(
         self, subscriber: TelemetrySubscriber, history: TelemetryBuffer, *,
         refresh_rate=30.0, track: TrackData | None = None, model: ModelData | None = None,
+        walls: CollisionWalls | None = None, show_collision_box: bool = False,
     ):
         super().__init__()
         self._subscriber = subscriber
@@ -97,8 +111,23 @@ class TelemetryDashboard(QWidget):
             name="Vehicle CoM" if track is not None else None,
         )
         self._world_items = self._pose_plot.listDataItems()
+        if walls is not None:
+            wall_item = QGraphicsPathItem(_polygon_path(walls.polygons))
+            wall_item.setBrush(pg.mkBrush("#858991"))
+            wall_item.setPen(pg.mkPen(None))
+            wall_item.setZValue(-1)
+            self._pose_plot.addItem(wall_item)
+            self._world_items.append(wall_item)
         self._marker = VehicleItem(model)
         self._pose_plot.addItem(self._marker, ignoreBounds=True)
+        self._collision_box_item = None
+        if show_collision_box and model is not None and (box := model.collision_box) is not None:
+            body = RectangleBody((0, 0), box.length, box.width, center_offset=(box.offset_x, box.offset_y))
+            self._collision_box_item = QGraphicsPathItem(_polygon_path((body.corners(),)))
+            self._collision_box_item.setPen(pg.mkPen("#ffd166", width=1.5))
+            self._collision_box_item.setZValue(11)
+            self._collision_box_item.hide()
+            self._pose_plot.addItem(self._collision_box_item, ignoreBounds=True)
         position.addWidget(self._pose_plot, stretch=1)
         self._pose_value = QLabel("X — m     Y — m     Heading —°")
         position.addWidget(self._pose_value)
@@ -203,6 +232,8 @@ class TelemetryDashboard(QWidget):
     def _update_camera(self, sample):
         if sample is None or not valid(sample.position_x, sample.position_y):
             self._marker.hide()
+            if self._collision_box_item is not None:
+                self._collision_box_item.hide()
             return
         x, y, yaw = sample.position_x, sample.position_y, sample.yaw
         if self._camera_mode == "ego" and valid(yaw):
@@ -216,6 +247,13 @@ class TelemetryDashboard(QWidget):
             self._marker.place(x, y, yaw, self._world_transform)
         else:
             self._marker.hide()
+        if self._collision_box_item is not None:
+            if valid(yaw):
+                pose = QTransform()
+                pose.translate(x, y)
+                pose.rotate(degrees(remainder(yaw, tau)))
+                self._collision_box_item.setTransform(pose * self._world_transform)
+            self._collision_box_item.setVisible(valid(yaw))
 
     def _center_track_view(self, center):
         view = self._pose_plot.getViewBox()

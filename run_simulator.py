@@ -84,6 +84,7 @@ def main():
                 fmu_step=simulation.fmu_step, controller_period=settings.period, initial_pose=initial_pose,
                 startup_command=startup_command,
                 model_file=config.model.model_file if config.model is not None else None,
+                track=track, collision=config.collision,
             )
     except (RuntimeError, ValueError, OSError, ZMQError) as error:
         parser.exit(1, f"{error}\n")

@@ -23,7 +23,7 @@ plot = ["matplotlib"]
 
 [tool.setuptools]
 packages = ["simulator", "controllers", "communication", "visualization", "scenarios", "models"]
-py-modules = ["configuration", "yaml_config", "run_simulator", "run_controller", "run_gui", "plotter"]
+py-modules = ["collision_engine", "configuration", "yaml_config", "run_simulator", "run_controller", "run_gui", "plotter"]
 include-package-data = false
 
 [tool.setuptools.package-data]
