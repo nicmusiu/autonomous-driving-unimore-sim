@@ -36,7 +36,7 @@ reference_points:
 
 # Steering-wheel to road-wheel ratio [1] and configured command limits [rad].
 steering:
-  ratio: 0.2
+  ratio: 1.0
   command_min: -1.0
   command_max: 1.0
 

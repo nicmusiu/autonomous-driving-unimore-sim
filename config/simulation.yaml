@@ -11,7 +11,7 @@ initial_pose:
 
 # Reference trajectory and track boundaries (JSON).
 scenario:
-  track_file: ../scenarios/IMS/center.json
+  track_file: ../scenarios/YasNorth/race_0m.json
 
 # Static vehicle parameters in SI units.
 model:
@@ -27,7 +27,7 @@ controller:
     lookahead_distance: 8.0
   longitudinal:
     type: proportional
-    target_speed: 63.3333
+    target_speed: 36.66667
     kp_throttle: 0.2
     kp_brake: 0.1
   gear_controller:
@@ -45,19 +45,19 @@ collision:
   enabled: true
   contact_height_offset: -0.12  # [m] relative to vehicle CoM
 
-  # wall
-  stiffness: 1.0e+6
-  damping: 1.2e+4
-  wall_thickness: 0.5
-  friction_coefficient: 0.6
-  friction_velocity_epsilon: 0.1
-
-  # # tires-wall
-  # stiffness: 1.5e+5
-  # damping: 2.0e+4
-  # wall_thickness: 1.0
-  # friction_coefficient: 1.2
+  # # wall
+  # stiffness: 1.0e+6
+  # damping: 1.2e+4
+  # wall_thickness: 0.5
+  # friction_coefficient: 0.6
   # friction_velocity_epsilon: 0.1
+
+  # tires-wall
+  stiffness: 1.5e+5
+  damping: 2.0e+4
+  wall_thickness: 1.0
+  friction_coefficient: 1.2
+  friction_velocity_epsilon: 0.1
 
 gui:
   view_mode: "3D"
