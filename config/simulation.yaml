@@ -1,7 +1,7 @@
 # FMU archive, run duration [s] and acquisition configuration. Paths are relative to this file.
 simulation:
   fmu_path: ../a2rl_collisions_ports_v0.fmu
-  duration: 30.0
+  duration: 60.0
   real_time: true  # Pace the simulation against wall-clock time.
   logging_file: logging.yaml
 
@@ -27,7 +27,7 @@ controller:
     lookahead_distance: 8.0
   longitudinal:
     type: proportional
-    target_speed: 83.3333
+    target_speed: 63.3333
     kp_throttle: 0.2
     kp_brake: 0.1
   gear_controller:
@@ -43,11 +43,11 @@ telemetry:
 
 collision:
   enabled: true
-  contact_height_offset: -0.15  # [m] relative to vehicle CoM
+  contact_height_offset: -0.12  # [m] relative to vehicle CoM
 
   # wall
   stiffness: 1.0e+6
-  damping: 1.0e+4
+  damping: 1.2e+4
   wall_thickness: 0.5
   friction_coefficient: 0.6
   friction_velocity_epsilon: 0.1
@@ -61,5 +61,10 @@ collision:
 
 gui:
   view_mode: "3D"
-  vehicle_height: 1.1  # [m]
-  show_collision_box: true
+  vehicle_height: 1.1  # Collision outline height [m]
+  mesh_path: ../assets/vehicles/F1_Car.obj
+  # Visual calibration from the initialized FMU on the flat road [m].
+  mesh_wheelbase: 3.115595
+  mesh_front_axle_x: 1.776321  # Front hub midpoint relative to the total CoM.
+  mesh_ground_offset: 0.313970  # Downward CoM-to-mesh offset calibrated at the IMS start pose.
+  show_collision_box: false

@@ -40,6 +40,7 @@ class LoggingConfig:
     sample_period: float
     columns: tuple[tuple[str, str], ...]
     additional_signals: tuple[tuple[str, str], ...] = ()
+    optional_telemetry_signals: tuple[str, ...] = ()
 
 
 def load_logging_config(path, dt_fmu):
@@ -48,7 +49,7 @@ def load_logging_config(path, dt_fmu):
         data = {} if path is None else read_yaml(path)
         if not isinstance(data, dict):
             raise ValueError("Logging settings must be a YAML mapping")
-        if unknown := data.keys() - {"sample_period", "signals", "additional_signals"}:
+        if unknown := data.keys() - {"sample_period", "signals", "additional_signals", "optional_telemetry_signals"}:
             raise ValueError(f"Unknown logging setting {min(unknown)!r}")
         period = data.get("sample_period", 0.02)
         if type(period) not in (int, float) or not isfinite(period) or period <= 0:
@@ -69,6 +70,10 @@ def load_logging_config(path, dt_fmu):
         for name in additional:
             if not name.strip():
                 raise ValueError("additional_signals requires nonempty FMU variable names")
+        optional = data.get("optional_telemetry_signals", [])
+        if not isinstance(optional, list) or any(not isinstance(name, str) or not name.strip()
+                                                for name in optional):
+            raise ValueError("optional_telemetry_signals must list exact FMU variable names")
         aliases = set()
         for signal in columns:
             if signal not in DEFAULT_COLUMNS:
@@ -79,7 +84,7 @@ def load_logging_config(path, dt_fmu):
             if alias in aliases:
                 raise ValueError(f"Duplicate CSV alias {alias!r}")
             aliases.add(alias)
-        return LoggingConfig(float(period), tuple(columns.items()), tuple(additional.items()))
+        return LoggingConfig(float(period), tuple(columns.items()), tuple(additional.items()), tuple(dict.fromkeys(optional)))
     except (ValueError, OSError, OverflowError) as error:
         raise ValueError(f"Invalid logging configuration ({path or 'defaults'}): {error}") from error
 

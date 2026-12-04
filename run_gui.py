@@ -29,14 +29,7 @@ def main():
             if config.scenario is not None else None
         )
         model = load_model(config.model.model_file) if config.model is not None else None
-        collision = config.collision
-        walls = (
-            CollisionWalls(track.x_right, track.y_right, collision.wall_thickness,
-                           stiffness=collision.stiffness, damping=collision.damping,
-                           friction_coefficient=collision.friction_coefficient,
-                           friction_velocity_epsilon=collision.friction_velocity_epsilon)
-            if track is not None and collision.enabled else None
-        )
+        walls = CollisionWalls.from_track(track, config.collision)
         from PySide6.QtWidgets import QApplication
         from visualization.dashboard import TelemetryDashboard
     except ValueError as error:
@@ -52,7 +45,9 @@ def main():
             window = TelemetryDashboard(
                 subscriber, history, refresh_rate=gui.refresh_rate, track=track, model=model,
                 walls=walls, show_collision_box=gui.show_collision_box,
-                view_mode=gui.view_mode, vehicle_height=gui.vehicle_height,
+                view_mode=gui.view_mode, vehicle_height=gui.vehicle_height, mesh_path=gui.mesh_path,
+                mesh_wheelbase=gui.mesh_wheelbase, mesh_front_axle_x=gui.mesh_front_axle_x,
+                mesh_ground_offset=gui.mesh_ground_offset,
             )
             window.show()
             return app.exec()

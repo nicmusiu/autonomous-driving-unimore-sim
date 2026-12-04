@@ -70,11 +70,12 @@ def _feedback_mapping(fmu):
     def bus_signal(name):
         return name if fmu.has_variable(name) else f"vehicle.{name}"
 
+    wheel_names = tuple(map(bus_signal, state_variables["wheel_angular_velocities"]))
     return {
         **state_variables,
         "engine_speed": bus_signal(state_variables["engine_speed"]),
         "current_gear": bus_signal(state_variables["current_gear"]),
-        "wheel_angular_velocities": tuple(map(bus_signal, state_variables["wheel_angular_velocities"])),
+        "wheel_angular_velocities": tuple(name if fmu.has_variable(name) else None for name in wheel_names),
     }
 
 
@@ -149,6 +150,11 @@ def run_vehicle(
     fmu = FMUWrapper(archive, initial_parameters=planar_initial_parameters(initial_pose), inputs=inputs)
     pose_signals = (_POSE_3D if telemetry_callback is not None and publish_pose_3d
                     and all(fmu.has_variable(name) for name in _POSE_3D.values()) else {})
+    telemetry_signals = {
+        name: name for name in logging.optional_telemetry_signals
+        if telemetry_callback is not None and fmu.has_variable(name)
+    }
+    telemetry_signals.update(pose_signals)
     step_inputs = None
     step_output_names = ()
     if collision_ports:
@@ -157,15 +163,12 @@ def run_vehicle(
         def step_inputs(_values):
             return zero_loads
 
-        if collision.enabled:
+        walls = CollisionWalls.from_track(track, collision)
+        if walls is not None:
             if collision_ports != set(COLLISION_PORTS):
                 raise ValueError("Collision response requires all three force and all three torque inputs")
-            if track is None or model.collision_box is None:
-                raise ValueError("Collision response requires a configured track and vehicle collision_box")
-            walls = CollisionWalls(track.x_right, track.y_right, collision.wall_thickness,
-                                   stiffness=collision.stiffness, damping=collision.damping,
-                                   friction_coefficient=collision.friction_coefficient,
-                                   friction_velocity_epsilon=collision.friction_velocity_epsilon)
+            if model.collision_box is None:
+                raise ValueError("Collision response requires a configured vehicle collision_box")
             step_output_names = _COLLISION_STATE
             fmu.prepare_outputs(step_output_names)
 
@@ -190,10 +193,10 @@ def run_vehicle(
                     for name in additional if (value := outputs[name]) is not None}
 
         def publish(state, extra, outputs):
-            if pose_signals:
-                extra.update({key: outputs[name] for key, name in pose_signals.items()
+            if telemetry_signals:
+                extra.update({key: outputs[name] for key, name in telemetry_signals.items()
                               if isfinite(outputs[name])})
-            if additional or pose_signals:
+            if additional or telemetry_signals:
                 telemetry_callback(state, additional_signals=extra)
             else:
                 telemetry_callback(state)
@@ -218,7 +221,7 @@ def run_vehicle(
             command_inputs=command_inputs if inputs is not None else None,
             step_inputs=step_inputs,
             step_output_names=step_output_names,
-            output_names=tuple(dict.fromkeys((*diagnostics, *additional, *pose_signals.values()))),
+            output_names=tuple(dict.fromkeys((*diagnostics, *additional, *telemetry_signals.values()))),
             sample_callback=acquire,
             dt_sample=logging.sample_period,
             real_time=real_time,

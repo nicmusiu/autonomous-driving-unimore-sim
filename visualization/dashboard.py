@@ -45,7 +45,8 @@ class TelemetryDashboard(QWidget):
         self, subscriber: TelemetrySubscriber, history: TelemetryBuffer, *,
         refresh_rate=30.0, track: TrackData | None = None, model: ModelData | None = None,
         walls: CollisionWalls | None = None, show_collision_box: bool = False,
-        view_mode: str = "2D", vehicle_height: float = 1.1,
+        view_mode: str = "2D", vehicle_height: float = 1.1, mesh_path=None,
+        mesh_wheelbase=None, mesh_front_axle_x=None, mesh_ground_offset=None,
     ):
         super().__init__()
         self._subscriber = subscriber
@@ -91,7 +92,11 @@ class TelemetryDashboard(QWidget):
         if view_mode == "3D":
             from .scene_3d import Scene3D
 
-            self._scene_3d = Scene3D(track, walls, model, vehicle_height)
+            self._scene_3d = Scene3D(
+                track, walls, model, vehicle_height, show_collision_box=show_collision_box,
+                mesh_path=mesh_path, mesh_wheelbase=mesh_wheelbase,
+                mesh_front_axle_x=mesh_front_axle_x, mesh_ground_offset=mesh_ground_offset,
+            )
             position.addWidget(self._scene_3d, stretch=1)
         else:
             self._init_2d(position, track, walls, model, show_collision_box)
@@ -155,7 +160,7 @@ class TelemetryDashboard(QWidget):
             name="Vehicle CoM" if track is not None else None,
         )
         self._world_items = self._pose_plot.listDataItems()
-        if walls is not None:
+        if walls is not None and walls.polygons:
             wall_item = QGraphicsPathItem(_polygon_path(walls.polygons))
             wall_item.setBrush(pg.mkBrush("#858991"))
             wall_item.setPen(pg.mkPen(None))
@@ -315,6 +320,8 @@ class TelemetryDashboard(QWidget):
             if sample is None:
                 break
             self._history.append(sample, monotonic())
+            if self._scene_3d is not None:
+                self._scene_3d.advance_wheels(sample)
             updated = True
         if updated:
             self._draw_samples()

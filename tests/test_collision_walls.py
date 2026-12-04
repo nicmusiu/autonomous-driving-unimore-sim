@@ -1,13 +1,66 @@
+import json
 from math import hypot, pi
+from pathlib import Path
 from random import Random
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from collision_engine import RectangleBody, detect_contact
 from configuration import CollisionConfig
+from scenarios import load_track
 from scenarios.collision_walls import CollisionWalls
 
 
 class CollisionWallTests(TestCase):
+    def _load_track(self, hard_fields):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "track.json"
+            path.write_text(json.dumps({
+                "X": [0, 10], "Y": [0, 0],
+                "Xl": [0, 10], "Yl": [1, 1], "Xr": [0, 10], "Yr": [-1, -1],
+                **hard_fields,
+            }))
+            return load_track(path)
+
+    def test_optional_hard_boundaries_and_inward_contact_forces(self):
+        left = {"Xl_hard": [0, 10, 10, 0, 1e-14], "Yl_hard": [2, 2, 8, 8, 2]}
+        right = {"Xr_hard": [0, 10, 10, 0], "Yr_hard": [-2, -2, -8, -8]}
+        collision = CollisionConfig(enabled=True, stiffness=100, damping=0)
+        for has_left, has_right in ((True, True), (True, False), (False, True), (False, False)):
+            with self.subTest(left=has_left, right=has_right):
+                track = self._load_track({
+                    **(left if has_left else {"Xl_hard": [], "Yl_hard": []}),
+                    **(right if has_right else {}),
+                })
+                walls = CollisionWalls.from_track(track, collision)
+                self.assertIsNone(CollisionWalls.from_track(track, CollisionConfig(enabled=False)))
+                if not (has_left or has_right):
+                    self.assertIsNone(walls)
+                    continue
+                self.assertEqual(len(walls.walls), 4 * (has_left + has_right))
+                for present, side in ((has_left, 1), (has_right, -1)):
+                    vehicle = RectangleBody((5, side * 1.75), 1, 1)
+                    if present:
+                        wall, = walls.nearby(vehicle)
+                        self.assertEqual(wall.center_of_mass, (5, side * 2.25))
+                        self.assertEqual(wall.yaw, 0)
+                        loads, = walls.resolve(vehicle)
+                        self.assertEqual(loads.force_a, (0, -side * 25))
+                    else:
+                        self.assertEqual(walls.resolve(vehicle), ())
+                self.assertEqual(walls.resolve(RectangleBody((5, 1), 1, 1)), ())
+
+    def test_malformed_hard_pairs_name_the_invalid_fields(self):
+        for fields, pattern in (
+            ({"Xl_hard": [1, 2, 3]}, "missing Yl_hard"),
+            ({"Xr_hard": [], "Yr_hard": [1, 2, 3]}, "Yr_hard has 3 points, expected 0"),
+            ({"Xr_hard": [[1]], "Yr_hard": []}, "Xr_hard must be a one-dimensional array"),
+            ({"Xl_hard": [1, 2, 3], "Yl_hard": [1, float("inf"), 3]}, "Yl_hard.*finite"),
+            ({"Xl_hard": [1, 1, 1], "Yl_hard": [2, 2, 2]}, "three distinct points"),
+        ):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, pattern):
+                self._load_track(fields)
+
     def test_friction_parameters_are_validated_and_used_by_wall_response(self):
         for settings in ({"friction_coefficient": -0.1}, {"friction_velocity_epsilon": 0}):
             with self.subTest(settings=settings):

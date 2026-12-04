@@ -13,6 +13,11 @@ if TYPE_CHECKING:
 POSE_HEIGHT = "pose.z"
 POSE_ROTATION = tuple(f"pose.rotation.{row}{col}" for row in (1, 2, 3) for col in (1, 2, 3))
 
+FRONT_WHEEL_STEERING = (
+    "vehicle.frontAxle.leftLinkage.summary.phihub[3]",
+    "vehicle.frontAxle.rightLinkage.summary.phihub[3]",
+)
+
 
 @dataclass(frozen=True)
 class CommandSample:

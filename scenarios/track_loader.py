@@ -43,6 +43,22 @@ def _match(array, expected, name):
         raise ValueError(f"{name} has {len(array)} points, expected {expected}")
 
 
+def _hard_boundary(data, side):
+    x_name, y_name = f"X{side}_hard", f"Y{side}_hard"
+    x = _array(data.get(x_name, []), x_name, minimum=0)
+    y = _array(data.get(y_name, []), y_name, minimum=0)
+    if not len(x) and not len(y):
+        return None
+    if x_name not in data or y_name not in data:
+        missing = x_name if x_name not in data else y_name
+        raise ValueError(f"{x_name}/{y_name} is incomplete: missing {missing}")
+    _match(y, len(x), y_name)
+    if len(set(zip(x, y, strict=True))) < 3:
+        raise ValueError(f"{x_name}/{y_name} must contain at least three distinct points")
+    x.flags.writeable = y.flags.writeable = False
+    return x, y
+
+
 def _yaw_in_radians(yaw, x, y, unit):
     if unit == "rad":
         return yaw
@@ -127,6 +143,7 @@ def load_track(path, speed_profile=None, *, yaw_unit=None, speed_unit=None):
         for array in (*geometry.values(), yaw, s, v_ref):
             if array is not None:
                 array.flags.writeable = False
-        return TrackData(**geometry, name=name, yaw=yaw, s=s, ds=ds, v_ref=v_ref)
+        return TrackData(**geometry, name=name, yaw=yaw, s=s, ds=ds, v_ref=v_ref,
+                         hard_left=_hard_boundary(data, "l"), hard_right=_hard_boundary(data, "r"))
     except (OSError, ValueError, OverflowError) as error:
         raise ValueError(f"Invalid track {path}: {error}") from error

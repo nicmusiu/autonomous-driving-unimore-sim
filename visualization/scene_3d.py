@@ -1,20 +1,47 @@
 """OpenGL track and vehicle view driven by the dashboard's telemetry refresh."""
 
-from math import atan2, degrees, remainder
+from math import atan2, degrees, remainder, tau
 
 import numpy as np
 from PySide6.QtGui import QMatrix4x4, QVector3D
 from pyqtgraph import glColor
-from pyqtgraph.opengl import GLLinePlotItem, GLMeshItem, GLViewWidget
+from pyqtgraph.opengl import GLLinePlotItem, GLMeshItem, GLViewWidget, shaders
+from pyqtgraph.opengl.GLGraphicsItem import GLGraphicsItem
 
-from communication.messages import POSE_HEIGHT, POSE_ROTATION
+from communication.messages import FRONT_WHEEL_STEERING, POSE_HEIGHT, POSE_ROTATION
 from .dynamics import valid
+from .vehicle_mesh import BODY_GROUPS, DEFAULT_MESH, WHEEL_GROUPS, load_vehicle_mesh
 
 _BOX_EDGES = (0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7)
-_BOX_FACES = (
-    (0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4),
-    (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7),
-)
+
+_VEHICLE_SHADER = shaders.ShaderProgram("vehicleLighting", [
+    shaders.VertexShader("""
+        uniform mat4 u_mvp;
+        uniform mat3 u_normal;
+        attribute vec4 a_position;
+        attribute vec3 a_normal;
+        attribute vec4 a_color;
+        varying vec4 v_color;
+        varying vec3 v_normal;
+        void main() {
+            v_color = a_color;
+            v_normal = u_normal * a_normal;
+            gl_Position = u_mvp * a_position;
+        }
+    """),
+    shaders.FragmentShader("""
+        #ifdef GL_ES
+        precision mediump float;
+        #endif
+        varying vec4 v_color;
+        varying vec3 v_normal;
+        void main() {
+            vec3 light = normalize(vec3(-0.4, 0.6, 1.0));
+            float diffuse = max(dot(normalize(v_normal), light), 0.0);
+            gl_FragColor = vec4(v_color.rgb * (0.50 + 0.50 * diffuse), v_color.a);
+        }
+    """),
+])
 
 
 def _box_vertices(corners, bottom, top):
@@ -22,7 +49,8 @@ def _box_vertices(corners, bottom, top):
 
 
 class Scene3D(GLViewWidget):
-    def __init__(self, track, walls, model, vehicle_height):
+    def __init__(self, track, walls, model, vehicle_height, *, show_collision_box=False,
+                 mesh_path=None, mesh_wheelbase=None, mesh_front_axle_x=None, mesh_ground_offset=None):
         super().__init__()
         self.setBackgroundColor("#151e2b")
         self._overview_center = QVector3D()
@@ -40,35 +68,61 @@ class Scene3D(GLViewWidget):
             top = max(track.y.max(), track.y_left.max(), track.y_right.max())
             self._overview_center = QVector3D((left + right) / 2, (bottom + top) / 2, 0)
             self._overview_distance = max(right - left, top - bottom, 10) * 1.8
-        if walls is not None:
+        if walls is not None and walls.polygons:
             vertices = np.concatenate([_box_vertices(box, 0, 1)[list(_BOX_EDGES)] for box in walls.polygons])
             self.addItem(GLLinePlotItem(pos=vertices, mode="lines", color=(0.52, 0.54, 0.57, 1)))
         self._trajectory = GLLinePlotItem(pos=np.empty((0, 3), dtype=np.float32), mode="lines",
                                           color=glColor("#63c9f1"), width=2, antialias=True)
         self.addItem(self._trajectory)
 
-        box = model.collision_box if model is not None else None
-        if box is not None:
-            length, width, dx, dy = box.length, box.width, box.offset_x, box.offset_y
-        elif model is not None:
-            length = model.geometry.wheelbase
-            width = (model.geometry.front_track + model.geometry.rear_track) / 2
+        wheelbase = 3.115
+        front_axle_x, axle_center_y, ground_z = wheelbase / 2, 0.0, -vehicle_height / 2
+        if model is not None:
+            wheelbase = model.geometry.wheelbase
             points = model.reference_points
-            dx, dy = ((points.front_axle[i] + points.rear_axle[i]) / 2 - points.center_of_mass[i]
-                      for i in (0, 1))
-        else:
-            length, width, dx, dy = 3.115, 1.65, 0.0, 0.0
-        bottom = (model.reference_points.chassis_origin[2] - model.reference_points.center_of_mass[2]
-                  if model is not None else -vehicle_height / 2)
-        corners = [(dx + length / 2, dy + width / 2), (dx - length / 2, dy + width / 2),
-                   (dx - length / 2, dy - width / 2), (dx + length / 2, dy - width / 2)]
-        colors = np.tile((0.93, 0.42, 0.15, 1), (len(_BOX_FACES), 1))
-        colors[-2:] = (0.99, 0.78, 0.35, 1)  # Body +X face
-        self._vehicle = GLMeshItem(
-            vertexes=_box_vertices(corners, bottom, bottom + vehicle_height),
-            faces=np.asarray(_BOX_FACES), faceColors=colors, smooth=False,
-            drawEdges=True, edgeColor=(0.25, 0.14, 0.08, 1),
+            front_axle_x = points.front_axle[0] - points.center_of_mass[0]
+            axle_center_y = (points.front_axle[1] + points.rear_axle[1]) / 2 - points.center_of_mass[1]
+            ground_z = points.chassis_origin[2] - points.center_of_mass[2]
+
+        vertices, groups = load_vehicle_mesh(
+            DEFAULT_MESH if mesh_path is None else mesh_path,
+            wheelbase if mesh_wheelbase is None else mesh_wheelbase,
+            front_axle_x if mesh_front_axle_x is None else mesh_front_axle_x,
+            axle_center_y,
+            ground_z if mesh_ground_offset is None else -mesh_ground_offset,
         )
+        self._vehicle = GLGraphicsItem()
+        mesh_items = {}
+        for name, faces in groups.items():
+            color = glColor("#f56b24" if name in BODY_GROUPS else "#252525")
+            mesh_items[name] = GLMeshItem(parentItem=self._vehicle, vertexes=vertices, faces=faces,
+                                          color=color, smooth=False, shader=_VEHICLE_SHADER)
+
+        self._wheels = []
+        self._wheel_spin = [0.0] * 4
+        self._last_wheel_sample = None
+        for index, name in enumerate(WHEEL_GROUPS):
+            points = vertices[groups[name]]
+            center = (points.min(axis=(0, 1)) + points.max(axis=(0, 1))) / 2
+            pivot = QVector3D(*center)
+            mount = QVector3D(pivot)
+            if model is not None:
+                front = index < 2
+                axle = model.reference_points.front_axle if front else model.reference_points.rear_axle
+                track_width = model.geometry.front_track if front else model.geometry.rear_track
+                side = 1 if index % 2 == 0 else -1
+                mount.setY(axle[1] - model.reference_points.center_of_mass[1] + side * track_width / 2)
+            self._wheels.append((mesh_items[name], pivot, mount))
+        self._place_wheels({})
+
+        if show_collision_box and model is not None and (box := model.collision_box) is not None:
+            dx, dy = box.offset_x, box.offset_y
+            half_length, half_width = box.length / 2, box.width / 2
+            corners = [(dx + half_length, dy + half_width), (dx - half_length, dy + half_width),
+                       (dx - half_length, dy - half_width), (dx + half_length, dy - half_width)]
+            outline = _box_vertices(corners, ground_z, ground_z + vehicle_height)
+            GLLinePlotItem(parentItem=self._vehicle, pos=outline[list(_BOX_EDGES)],
+                           mode="lines", color=glColor("#ffd166"))
         self.addItem(self._vehicle)
         self._vehicle.hide()
         self._camera_mode = "overview"
@@ -89,6 +143,39 @@ class Scene3D(GLViewWidget):
         segments = np.stack((points[:-1][connect], points[1:][connect]), axis=1)
         self._trajectory.setData(pos=segments.reshape(-1, 3))
 
+    def advance_wheels(self, sample):
+        """Integrate each received telemetry interval, including samples between frames."""
+        previous = self._last_wheel_sample
+        time = sample.sim_time
+        speeds = sample.wheel_angular_velocities
+        self._last_wheel_sample = time, speeds
+        if previous is None:
+            return
+
+        previous_time, previous_speeds = previous
+        dt = time - previous_time
+        if dt < 0:
+            self._wheel_spin = [0.0] * 4
+        elif dt > 0:
+            for index, (before, after) in enumerate(zip(previous_speeds, speeds, strict=True)):
+                if valid(before, after):
+                    step = (before / 2 + after / 2) * dt
+                    if valid(step):
+                        self._wheel_spin[index] = remainder(self._wheel_spin[index] + remainder(step, tau), tau)
+
+    def _place_wheels(self, signals):
+        steering = [signals.get(key) for key in FRONT_WHEEL_STEERING]
+        for (item, pivot, mount), spin, angle in zip(
+            self._wheels, self._wheel_spin, (*steering, None, None), strict=True,
+        ):
+            transform = QMatrix4x4()
+            transform.translate(mount)
+            if valid(angle):
+                transform.rotate(degrees(remainder(angle, tau)), 0, 0, 1)
+            transform.rotate(degrees(spin), 0, 1, 0)
+            transform.translate(-pivot)
+            item.setTransform(transform)
+
     def place_vehicle(self, sample):
         signals = sample.additional_signals or {}
         position = (sample.position_x, sample.position_y, signals.get(POSE_HEIGHT))
@@ -100,6 +187,7 @@ class Scene3D(GLViewWidget):
         self._vehicle.setTransform(QMatrix4x4(
             *rotation[:3], x, *rotation[3:6], y, *rotation[6:], z, 0, 0, 0, 1,
         ))
+        self._place_wheels(signals)
         self._vehicle.show()
         if self._camera_mode == "follow":
             center = QVector3D(x, y, z)

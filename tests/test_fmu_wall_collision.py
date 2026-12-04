@@ -54,17 +54,20 @@ class FMUWallCollisionTests(TestCase):
                 self.assertEqual(tuple(inputs.values()), expected)
 
     def test_loads_are_computed_before_each_step_and_clear_on_separation(self):
-        for enabled in (True, False):
-            with self.subTest(enabled=enabled):
-                self._run_wall_case(enabled)
+        for enabled, has_wall in ((True, True), (False, True), (True, False)):
+            with self.subTest(enabled=enabled, has_wall=has_wall):
+                self._run_wall_case(enabled, has_wall)
 
-    def _run_wall_case(self, enabled):
+    def _run_wall_case(self, enabled, has_wall):
         bindings = vehicle_run.COLLISION_PORTS
         model = SimpleNamespace(
             collision_box=CollisionBox(1, 1),
             fmu_inputs=tuple(FMUInput(name, "Real", 1.0) for name in bindings),
         )
-        track = SimpleNamespace(x_right=[0, 4, 4, 0], y_right=[0, 0, 4, 4])
+        right = [0, 4, 4, 0], [0, 0, 4, 4]
+        track = SimpleNamespace(x_right=right[0], y_right=right[1],
+                                hard_left=None, hard_right=right if has_wall else None)
+        active = enabled and has_wall
         controller = Mock(compute=Mock(return_value=VehicleCommand(0, 0, 0)))
         fmu = Mock()
         fmu.step.return_value = 0.1
@@ -98,12 +101,12 @@ class FMUWallCollisionTests(TestCase):
         self.assertEqual(controller.compute.call_count, 2)
         step_events = [call for call in fmu.mock_calls if call[0] in ("set_inputs", "step")]
         self.assertEqual([call[0] for call in step_events], ["set_inputs", "step"] * 3)
-        first = (0, 35, 0, 0, 0, 17.5) if enabled else (0,) * 6
+        first = (0, 35, 0, 0, 0, 17.5) if active else (0,) * 6
         for event, expected in zip(step_events[::2], (first, (0,) * 6, (0,) * 6), strict=True):
             for name, value in zip(bindings, expected, strict=True):
                 self.assertAlmostEqual(event.args[0][name], value)
         reads = [call.args[0] for call in fmu.get_outputs.call_args_list]
-        if enabled:
+        if active:
             self.assertEqual(reads[1], vehicle_run._COLLISION_STATE)
             self.assertEqual(len(reads), 3)
         else:

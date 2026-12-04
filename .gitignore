@@ -51,3 +51,6 @@ __pycache__/
 
 # Local trajectory asset
 /assets/track.json
+
+# Locally supplied vehicle mesh
+/assets/vehicles/F1_Car.obj

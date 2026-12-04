@@ -1,13 +1,14 @@
 from dataclasses import replace
 from importlib.util import find_spec
-from math import cos, radians, remainder, sin
+from math import cos, pi, radians, remainder, sin
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock
 
 import numpy as np
 
-from communication.messages import POSE_HEIGHT, POSE_ROTATION, TelemetrySample, decode_telemetry, encode_state
+from communication.messages import FRONT_WHEEL_STEERING, POSE_HEIGHT, POSE_ROTATION, TelemetrySample, decode_telemetry, encode_state
 from models import load_model
 from simulator.vehicle_run import _POSE_3D
 
@@ -20,7 +21,22 @@ class Scene3DTests(TestCase):
 
         self.app = mkQApp()
         self.model = load_model(Path(__file__).resolve().parents[1] / "config/models/example/model.yaml")
-        self.scene = Scene3D(None, None, self.model, 1.2)
+        from visualization.vehicle_mesh import BODY_GROUPS, FRONT_WHEELS, REAR_WHEELS
+
+        fixture = TemporaryDirectory()
+        self.addCleanup(fixture.cleanup)
+        self.mesh_path = Path(fixture.name) / "vehicle.obj"
+        with self.mesh_path.open("w") as stream:
+            for index, (name, x, z) in enumerate((
+                (BODY_GROUPS[0], 10, 0), (BODY_GROUPS[1], 0, 0),
+                (FRONT_WHEELS[0], 8, 3), (FRONT_WHEELS[1], 8, -3),
+                (REAR_WHEELS[0], -2, 3), (REAR_WHEELS[1], -2, -3),
+            )):
+                stream.write(f"v {x - 1} 0 {z - 1}\nv {x + 1} 2 {z + 1}\nv {x} 3 {z}\n")
+                first = 3 * index + 1
+                stream.write(f"g {name}\nf {first} {first + 1} {first + 2}\n")
+        self.scene = Scene3D(None, None, self.model, 1.2, mesh_path=self.mesh_path,
+                             show_collision_box=True)
         self.addCleanup(self.scene.close)
 
     def sample(self, rotation, position=(10, 20, 3)):
@@ -52,11 +68,118 @@ class Scene3DTests(TestCase):
                 transform = self.scene._vehicle.transform()
                 self.assertEqual(transform.map(QVector3D()), QVector3D(10, 20, 3))
                 self.assertEqual(transform.map(QVector3D(*axis)), QVector3D(*endpoint))
-        bounds = self.scene._vehicle.opts["meshdata"].vertexes()
-        center = (bounds.max(axis=0) + bounds.min(axis=0)) / 2
-        self.assertAlmostEqual(center[0], self.model.collision_box.offset_x, places=6)
-        self.assertAlmostEqual(center[1], self.model.collision_box.offset_y, places=6)
-        self.assertAlmostEqual(bounds[:, 2].max() - bounds[:, 2].min(), 1.2, places=6)
+    def test_mesh_registration_and_independent_collision_outline(self):
+        from pyqtgraph.opengl import GLLinePlotItem, GLMeshItem
+
+        children = self.scene._vehicle.childItems()
+        meshes = [child for child in children if isinstance(child, GLMeshItem)]
+        outline, = (child for child in children if isinstance(child, GLLinePlotItem))
+        self.assertEqual(len(meshes), 6)
+        self.assertEqual(sum(item.opts["meshdata"].faces().shape[0] for item in meshes), 6)
+        np.testing.assert_allclose(meshes[0].opts["color"], np.array([245, 107, 36, 255]) / 255)
+        np.testing.assert_allclose(meshes[2].opts["color"], np.array([37, 37, 37, 255]) / 255)
+
+        def points(item):
+            mesh = item.opts["meshdata"]
+            return mesh.vertexes()[mesh.faces()[0]]
+
+        front, rear = points(meshes[2]), points(meshes[4])
+        self.assertAlmostEqual((front[:, 0].max() + front[:, 0].min()) / 2, 1.8, places=6)
+        self.assertAlmostEqual((rear[:, 0].max() + rear[:, 0].min()) / 2, -1.3, places=6)
+        self.assertTrue((front[:, 1] < 0).all())
+        self.assertTrue((points(meshes[3])[:, 1] > 0).all())
+        self.assertAlmostEqual(front[:, 2].min(), -.25)
+        self.assertAlmostEqual(front[:, 2].max() - front[:, 2].min(), .93, places=6)
+
+        box = self.model.collision_box
+        np.testing.assert_allclose(np.ptp(outline.pos, axis=0), [box.length, box.width, 1.2])
+        np.testing.assert_allclose(((outline.pos.max(axis=0) + outline.pos.min(axis=0)) / 2)[:2],
+                                   [box.offset_x, box.offset_y])
+
+    def test_wheel_animation_consumes_all_samples_and_resets(self):
+        from PySide6.QtGui import QVector3D
+        from visualization.dashboard import TelemetryDashboard
+        from visualization.telemetry_buffer import TelemetryBuffer
+
+        identity = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+        initial = self.sample(identity)
+        middle = replace(initial, sim_time=.5, wheel_angular_velocities=(pi, -pi, 2 * pi, 0))
+        left, right = FRONT_WHEEL_STEERING
+        last = replace(initial, sim_time=1, additional_signals={
+            **initial.additional_signals, left: pi / 2, right: -pi / 4,
+        })
+        subscriber = Mock()
+        subscriber.receive_sample.side_effect = [initial, middle, last, None, initial, None]
+        dashboard = TelemetryDashboard(subscriber, TelemetryBuffer(capacity=1), model=self.model,
+                                       view_mode="3D", mesh_path=self.mesh_path)
+        dashboard._timer.stop()
+        self.addCleanup(dashboard.close)
+        dashboard._refresh()
+        scene = dashboard._scene_3d
+        np.testing.assert_allclose(scene._wheel_spin, [pi / 2, -pi / 2, pi, 0])
+        axes = [(0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)]
+        for (item, pivot, mount), expected in zip(scene._wheels, axes, strict=True):
+            transform = item.viewTransform()
+            np.testing.assert_allclose(transform.map(pivot).toTuple(),
+                                       (mount + QVector3D(10, 20, 3)).toTuple(), atol=2e-6)
+            np.testing.assert_allclose(transform.mapVector(QVector3D(1, 0, 0)).toTuple(),
+                                       expected, atol=2e-6)
+        for index, expected in enumerate(((-1, 0, 0), (2**-.5, 2**-.5, 0))):
+            item = scene._wheels[index][0]
+            np.testing.assert_allclose(item.transform().mapVector(QVector3D(0, 1, 0)).toTuple(),
+                                       expected, atol=2e-6)
+        for index, width in ((0, self.model.geometry.front_track), (2, self.model.geometry.rear_track)):
+            left_mount, right_mount = (wheel[2] for wheel in scene._wheels[index:index + 2])
+            self.assertAlmostEqual(left_mount.y() - right_mount.y(), width, places=6)
+        dashboard._refresh()
+        self.assertEqual(scene._wheel_spin, [0.0] * 4)
+        for item, _, _ in scene._wheels:
+            self.assertEqual(item.transform().mapVector(QVector3D(1, 0, 0)), QVector3D(1, 0, 0))
+
+    def test_both_viewports_use_the_generated_wall_geometry(self):
+        from PySide6.QtWidgets import QGraphicsPathItem
+
+        from configuration import CollisionConfig
+        from scenarios import TrackData
+        from scenarios.collision_walls import CollisionWalls
+        from visualization.dashboard import TelemetryDashboard
+        from visualization.telemetry_buffer import TelemetryBuffer
+
+        x = np.array([0, 8])
+        y = np.array([0, 0])
+        base = TrackData(x, y, x, y + 1, x, y - 1)
+        for left, right in ((True, True), (True, False), (False, True), (False, False)):
+            track = replace(
+                base, hard_left=([0, 8, 8], [2, 2, 4]) if left else None,
+                hard_right=([0, 8, 8], [-2, -2, -4]) if right else None,
+            )
+            walls = CollisionWalls.from_track(track, CollisionConfig(enabled=True))
+            for mode in ("2D", "3D"):
+                with self.subTest(left=left, right=right, mode=mode):
+                    dashboard = TelemetryDashboard(
+                        Mock(), TelemetryBuffer(), track=track, walls=walls,
+                        view_mode=mode, mesh_path=self.mesh_path,
+                    )
+                    dashboard._timer.stop()
+                    self.addCleanup(dashboard.close)
+                    if mode == "2D":
+                        outlines = [item.path() for item in dashboard._world_items
+                                    if isinstance(item, QGraphicsPathItem)]
+                        self.assertEqual(len(outlines), int(left or right))
+                        if walls is not None:
+                            self.assertEqual(outlines[0].elementCount(), 5 * len(walls.polygons))
+                            for index, polygon in enumerate(walls.polygons):
+                                for corner, (x, y) in enumerate(polygon):
+                                    point = outlines[0].elementAt(index * 5 + corner)
+                                    self.assertEqual((point.x, point.y), (x, y))
+                    else:
+                        scene = dashboard._scene_3d
+                        self.assertEqual(len(scene.items), 5 + int(left or right))
+                        if walls is not None:
+                            edges = scene.items[3].pos.reshape(-1, 24, 3)
+                            self.assertEqual(len(edges), len(walls.polygons))
+                            np.testing.assert_allclose(edges[:, [0, 1, 3, 5], :2], walls.polygons,
+                                                       atol=1e-6)
 
     def test_follow_retains_orbit_pan_and_zoom_and_hides_missing_pose(self):
         from PySide6.QtGui import QVector3D
@@ -102,7 +225,8 @@ class Scene3DTests(TestCase):
         from visualization.telemetry_buffer import TelemetryBuffer
 
         history = TelemetryBuffer(capacity=4)
-        dashboard = TelemetryDashboard(Mock(), history, model=self.model, view_mode="3D")
+        dashboard = TelemetryDashboard(Mock(), history, model=self.model, view_mode="3D",
+                                       mesh_path=self.mesh_path)
         dashboard._timer.stop()
         self.addCleanup(dashboard.close)
         identity = ((1, 0, 0), (0, 1, 0), (0, 0, 1))

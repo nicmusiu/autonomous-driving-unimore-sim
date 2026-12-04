@@ -88,6 +88,7 @@ class SimulationEngine:
         """Accept a state mapping keyed by VehicleState fields other than sim_time.
 
         Map wheel_angular_velocities to four FMU names in wheel order.
+        A missing wheel output may be mapped to None and is reported as zero.
         Map rear_wheel_centers to the (X, Y) FMU names of each rear wheel.
         If configured, acquisition starts at initialization and runs at each
         aligned communication point, including the final point if aligned.
@@ -137,7 +138,9 @@ class SimulationEngine:
         names = dict.fromkeys(
             (*self._state_names, *self._feedback_names.values(), *self._yaw_names, *self._rear_wheel_names)
         )
-        self._state_read_names = tuple(dict.fromkeys((*names, *self._step_read_names)))
+        self._state_read_names = tuple(dict.fromkeys(
+            (*(name for name in names if name is not None), *self._step_read_names)
+        ))
         self._output_names = tuple(output_names)
         self._sample_read_names = tuple(dict.fromkeys((*self._state_read_names, *self._output_names)))
 
@@ -147,7 +150,8 @@ class SimulationEngine:
         return {name: getattr(command, name) for name in ("throttle", "brake", "steering")}
 
     def _make_state(self, sim_time, values):
-        velocity, engine_speed, gear, *wheels = (values[name] for name in self._state_names)
+        velocity, engine_speed, gear = (values[name] for name in self._state_names[:3])
+        wheels = tuple(0.0 if name is None else values[name] for name in self._state_names[3:])
         feedback = {field: values[name] for field, name in self._feedback_names.items()}
         if self._yaw_names:
             t11, t12 = (values[name] for name in self._yaw_names)
@@ -158,7 +162,7 @@ class SimulationEngine:
             if all(isfinite(value) for value in (left_x, left_y, right_x, right_y)):
                 feedback["rear_axle_x"] = (left_x + right_x) * 0.5
                 feedback["rear_axle_y"] = (left_y + right_y) * 0.5
-        return VehicleState(sim_time, velocity, engine_speed, int(gear), tuple(wheels), **feedback)
+        return VehicleState(sim_time, velocity, engine_speed, int(gear), wheels, **feedback)
 
     def _sample_due(self, step_index):
         return self._sample_steps is not None and step_index % self._sample_steps == 0

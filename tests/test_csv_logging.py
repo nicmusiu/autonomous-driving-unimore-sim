@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import yaml
 
-from communication.messages import decode_state, decode_telemetry, encode_state
+from communication.messages import FRONT_WHEEL_STEERING, decode_state, decode_telemetry, encode_state
 from controllers import VehicleCommand
 from simulator.csv_logging import load_logging_config
 from simulator.vehicle_run import run_vehicle, state_variables
@@ -115,6 +115,41 @@ class CSVLoggingTests(TestCase):
                 ["t [s]", "extra [m]", "flag [1]"], ["0.0", "0", "True"],
                 ["0.003", "3", "True"], ["0.006", "6", "True"],
             ])
+
+    def test_optional_wheel_telemetry_with_missing_fmu_variables(self):
+        left, right = FRONT_WHEEL_STEERING
+        self.settings.write_text(yaml.safe_dump({
+            "sample_period": 0.003,
+            "signals": {},
+            "optional_telemetry_signals": [left, right],
+        }))
+        logging = load_logging_config(self.settings, 0.001)
+        missing_wheel, available_wheel, *_ = state_variables["wheel_angular_velocities"]
+        absent = {right, missing_wheel, f"vehicle.{missing_wheel}"}
+        fmu = Mock()
+        fmu.has_variable.side_effect = lambda name: name not in absent
+        fmu.step.return_value = 0.1
+
+        def read_outputs(names):
+            self.assertTrue(absent.isdisjoint(names))
+            self.assertNotIn(None, names)
+            values = {left: 0.2, available_wheel: -5}
+            return {name: values.get(name, 0) for name in names}
+
+        fmu.get_outputs.side_effect = read_outputs
+        controller = Mock()
+        controller.compute.return_value = VehicleCommand(0, 0, 0)
+        publish = Mock()
+        out = self.directory / "data.csv"
+        with patch("simulator.vehicle_run.FMUWrapper", return_value=fmu):
+            run_vehicle(controller, out, archive="unused.fmu", duration=0.003, fmu_step=0.001,
+                        controller_period=0.002, logging=logging, telemetry_callback=publish)
+        for args, kwargs in publish.call_args_list:
+            sample = decode_telemetry(encode_state(*args, **kwargs))
+            self.assertEqual(sample.additional_signals, {left: 0.2})
+            self.assertEqual(sample.wheel_angular_velocities, (0, -5, 0, 0))
+        with out.open(newline="") as stream:
+            self.assertEqual(list(csv.reader(stream)), [["t [s]"], ["0.0"], ["0.003"]])
 
     def test_invalid_fmu_name_fails_before_initializing(self):
         self.settings.write_text("additional_signals: {not.available: bad}\n", encoding="utf-8")

@@ -96,6 +96,7 @@ additional_signals:
   # vehicle.controlBus.chassisBus.rideHeight_3: "rh_rl [m]"
   # vehicle.controlBus.chassisBus.rideHeight_4: "rh_rr [m]"
 
-  # Front wheel steering angles
-  # vehicle.frontAxle.leftLinkage.summary.phihub[3]: "delta_fl [rad]"
-  # vehicle.frontAxle.rightLinkage.summary.phihub[3]: "delta_fr [rad]"
+# Front wheel steering angles [rad], published when the FMU exports them.
+optional_telemetry_signals:
+  - vehicle.frontAxle.leftLinkage.summary.phihub[3]
+  - vehicle.frontAxle.rightLinkage.summary.phihub[3]

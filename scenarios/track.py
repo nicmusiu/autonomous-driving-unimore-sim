@@ -19,3 +19,5 @@ class TrackData:
     s: NDArray[float64] | None = None
     ds: float | None = None
     v_ref: NDArray[float64] | None = None
+    hard_left: tuple[NDArray[float64], NDArray[float64]] | None = None
+    hard_right: tuple[NDArray[float64], NDArray[float64]] | None = None

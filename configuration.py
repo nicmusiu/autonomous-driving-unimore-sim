@@ -166,6 +166,10 @@ class GUIConfig:
     show_collision_box: bool = False
     view_mode: str = "2D"
     vehicle_height: float = 1.1
+    mesh_path: Path | None = None
+    mesh_wheelbase: float | None = None
+    mesh_front_axle_x: float | None = None
+    mesh_ground_offset: float | None = None
 
     def __post_init__(self):
         # Qt timers accept signed 32-bit milliseconds with a minimum interval of 1 ms.
@@ -176,6 +180,9 @@ class GUIConfig:
         if self.view_mode not in ("2D", "3D"):
             raise ValueError('gui.view_mode must be "2D" or "3D"')
         _number("gui.vehicle_height", self.vehicle_height, positive=True)
+        for name in ("mesh_wheelbase", "mesh_front_axle_x", "mesh_ground_offset"):
+            if (value := getattr(self, name)) is not None:
+                _number(f"gui.{name}", value, positive=name != "mesh_front_axle_x")
 
 
 @dataclass(frozen=True)
@@ -287,10 +294,13 @@ def load_config(path=None, *, validate_timing=True):
             if "model_file" not in values:
                 raise ValueError("model.model_file is required")
             model = ModelConfig(_resolve_path(base, "model.model_file", values["model_file"]))
+        gui = _object(root.get("gui", {}), "gui", GUIConfig)
+        if "mesh_path" in gui:
+            gui["mesh_path"] = _resolve_path(base, "gui.mesh_path", gui["mesh_path"])
         config = Configuration(
             SimulationConfig(**simulation), pose, ControllerConfig(**controller),
             TelemetryConfig(**_object(root.get("telemetry", {}), "telemetry", TelemetryConfig)),
-            GUIConfig(**_object(root.get("gui", {}), "gui", GUIConfig)),
+            GUIConfig(**gui),
             scenario,
             model,
             CollisionConfig(**_object(root.get("collision", {}), "collision", CollisionConfig)),
