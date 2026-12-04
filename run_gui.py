@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 import argparse
+from contextlib import ExitStack
 
 from zmq import ZMQError
 
+from communication.runtime_control import RuntimeControl
 from communication.telemetry_subscriber import TelemetrySubscriber
 from configuration import load_config, override
 from models import load_model
 from scenarios import load_track
-from scenarios.collision_walls import CollisionWalls
+from scenarios.collision_walls import WallGeometry
 from visualization.telemetry_buffer import TelemetryBuffer
 
 
@@ -29,7 +31,7 @@ def main():
             if config.scenario is not None else None
         )
         model = load_model(config.model.model_file) if config.model is not None else None
-        walls = CollisionWalls.from_track(track, config.collision)
+        walls = WallGeometry.from_track(track, config.collision)
         from PySide6.QtWidgets import QApplication
         from visualization.dashboard import TelemetryDashboard
     except ValueError as error:
@@ -41,13 +43,17 @@ def main():
 
     app = QApplication([])
     try:
-        with TelemetrySubscriber(telemetry.endpoint) as subscriber:
+        with ExitStack() as stack:
+            subscriber = stack.enter_context(TelemetrySubscriber(telemetry.endpoint))
+            endpoint = config.runtime_connect_endpoint()
+            control = stack.enter_context(RuntimeControl.connect(endpoint)) if endpoint else None
             window = TelemetryDashboard(
                 subscriber, history, refresh_rate=gui.refresh_rate, track=track, model=model,
                 walls=walls, show_collision_box=gui.show_collision_box,
                 view_mode=gui.view_mode, vehicle_height=gui.vehicle_height, mesh_path=gui.mesh_path,
                 mesh_wheelbase=gui.mesh_wheelbase, mesh_front_axle_x=gui.mesh_front_axle_x,
                 mesh_ground_offset=gui.mesh_ground_offset,
+                opponent_control=control,
             )
             window.show()
             return app.exec()

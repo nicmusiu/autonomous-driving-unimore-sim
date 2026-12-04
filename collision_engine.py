@@ -4,7 +4,37 @@ from dataclasses import dataclass
 from math import cos, isfinite, sin, tanh
 
 
+__all__ = ["Vector", "Moment", "RectangleBody", "ContactProperties", "Contact", "CollisionLoads",
+           "detect_contact", "resolve_collision"]
+
 type Vector = tuple[float, float]
+type Moment = tuple[float, float, float]
+
+
+@dataclass(frozen=True, slots=True)
+class ContactProperties:
+    """SI contact coefficients and world-Z contact heights relative to each CoM."""
+
+    stiffness: float = 1e6
+    damping: float = 1e4
+    friction_coefficient: float = 0.0
+    friction_velocity_epsilon: float = 0.1
+    height_a: float = 0.0
+    height_b: float = 0.0
+
+    def __post_init__(self):
+        if not (isfinite(self.stiffness) and isfinite(self.damping)
+                and self.stiffness >= 0 and self.damping >= 0):
+            raise ValueError("Contact stiffness and damping must be finite and nonnegative")
+        if not isfinite(self.friction_coefficient) or self.friction_coefficient < 0:
+            raise ValueError("Contact friction coefficient must be finite and nonnegative")
+        if not isfinite(self.friction_velocity_epsilon) or self.friction_velocity_epsilon <= 0:
+            raise ValueError("Contact friction velocity epsilon must be finite and positive")
+        if not (isfinite(self.height_a) and isfinite(self.height_b)):
+            raise ValueError("Contact heights must be finite")
+
+
+_DEFAULT_PROPERTIES = ContactProperties()
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +52,9 @@ class RectangleBody:
     def __post_init__(self):
         if not (isfinite(self.length) and isfinite(self.width) and self.length > 0 and self.width > 0):
             raise ValueError("Rectangle length and width must be finite and positive")
+        if not all(map(isfinite, (*self.center_of_mass, *self.center_offset, *self.velocity,
+                                  self.yaw, self.yaw_rate))):
+            raise ValueError("Rectangle position, offset, orientation and velocities must be finite")
 
     def corners(self) -> tuple[Vector, ...]:
         """Return the four global vertices in counterclockwise order."""
@@ -36,6 +69,8 @@ class RectangleBody:
 
 @dataclass(frozen=True, slots=True)
 class Contact:
+    """World XY contact point and unit normal from A to B, with penetration in metres."""
+
     normal: Vector
     penetration: float
     point: Vector
@@ -50,6 +85,18 @@ class CollisionLoads:
     moment_a: float = 0.0
     moment_b: float = 0.0
     contact: Contact | None = None
+    height_a: float = 0.0
+    height_b: float = 0.0
+
+    @property
+    def moment_a_xyz(self) -> Moment:
+        fx, fy = self.force_a
+        return -self.height_a * fy, self.height_a * fx, self.moment_a
+
+    @property
+    def moment_b_xyz(self) -> Moment:
+        fx, fy = self.force_b
+        return -self.height_b * fy, self.height_b * fx, self.moment_b
 
 
 _NO_LOADS = CollisionLoads()
@@ -150,15 +197,16 @@ def detect_contact(a: RectangleBody, b: RectangleBody) -> Contact | None:
 
 
 def resolve_collision(a: RectangleBody, b: RectangleBody, *,
+                      properties: ContactProperties | None = None,
                       stiffness: float = 1e6, damping: float = 1e4,
                       friction_coefficient: float = 0.0, friction_velocity_epsilon: float = 0.1) -> CollisionLoads:
-    """Apply unilateral normal force and regularized sliding friction at the overlap centroid."""
-    if not (isfinite(stiffness) and isfinite(damping) and stiffness >= 0 and damping >= 0):
-        raise ValueError("Contact stiffness and damping must be finite and nonnegative")
-    if not isfinite(friction_coefficient) or friction_coefficient < 0:
-        raise ValueError("Contact friction coefficient must be finite and nonnegative")
-    if not isfinite(friction_velocity_epsilon) or friction_velocity_epsilon <= 0:
-        raise ValueError("Contact friction velocity epsilon must be finite and positive")
+    """Return world-frame pair loads about each CoM. Legacy coefficient keywords remain supported."""
+    if properties is None:
+        coefficients = (stiffness, damping, friction_coefficient, friction_velocity_epsilon)
+        properties = (_DEFAULT_PROPERTIES if coefficients == (1e6, 1e4, 0.0, 0.1)
+                      else ContactProperties(*coefficients))
+    elif (stiffness, damping, friction_coefficient, friction_velocity_epsilon) != (1e6, 1e4, 0.0, 0.1):
+        raise TypeError("Pass contact properties or legacy coefficients, not both")
     contact = detect_contact(a, b)
     if contact is None:
         return _NO_LOADS
@@ -170,13 +218,15 @@ def resolve_collision(a: RectangleBody, b: RectangleBody, *,
     v_b = (b.velocity[0] - b.yaw_rate * r_b[1], b.velocity[1] + b.yaw_rate * r_b[0])
     relative_velocity = (v_b[0] - v_a[0], v_b[1] - v_a[1])
     normal_speed = _dot(relative_velocity, contact.normal)
-    normal_force = max(0.0, stiffness * contact.penetration - damping * normal_speed)
+    normal_force = max(0.0, properties.stiffness * contact.penetration - properties.damping * normal_speed)
     nx, ny = contact.normal
     force_b = (normal_force * nx, normal_force * ny)
-    if normal_force and friction_coefficient:
+    if normal_force and properties.friction_coefficient:
         tangent = (-ny, nx)
         tangential_speed = _dot(relative_velocity, tangent)
-        friction = -friction_coefficient * normal_force * tanh(tangential_speed / friction_velocity_epsilon)
+        friction = -properties.friction_coefficient * normal_force * tanh(
+            tangential_speed / properties.friction_velocity_epsilon)
         force_b = (force_b[0] + friction * tangent[0], force_b[1] + friction * tangent[1])
     force_a = (-force_b[0], -force_b[1])
-    return CollisionLoads(force_a, force_b, _cross(r_a, force_a), _cross(r_b, force_b), contact)
+    return CollisionLoads(force_a, force_b, _cross(r_a, force_a), _cross(r_b, force_b), contact,
+                          properties.height_a, properties.height_b)

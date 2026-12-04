@@ -2,10 +2,32 @@ from dataclasses import replace
 from math import pi, sqrt, tanh
 from unittest import TestCase
 
-from collision_engine import CollisionLoads, RectangleBody, detect_contact, resolve_collision
+from collision_engine import CollisionLoads, ContactProperties, RectangleBody, detect_contact, resolve_collision
 
 
 class CollisionEngineTests(TestCase):
+    def test_typed_properties_preserve_legacy_planar_loads_and_report_height_moments(self):
+        a = RectangleBody((0, 0), 2, 2, velocity=(1, 0))
+        b = RectangleBody((1.5, 0), 2, 2)
+        planar = ContactProperties(stiffness=1000, damping=100)
+        legacy = resolve_collision(a, b, stiffness=1000, damping=100)
+        self.assertEqual(resolve_collision(a, b, properties=planar), legacy)
+        loads = resolve_collision(a, b, properties=replace(planar, height_a=.2, height_b=-.1))
+        self.assertEqual(loads.force_a, (-600, 0))
+        self.assertEqual(loads.moment_a_xyz, (0, -120, 0))
+        self.assertEqual(loads.moment_b_xyz, (0, -60, 0))
+        self.assertEqual(loads.contact, legacy.contact)
+
+    def test_nonfinite_body_and_contact_inputs_are_rejected(self):
+        box = RectangleBody((0, 0), 2, 2)
+        for field in ("center_of_mass", "center_offset", "velocity", "yaw", "yaw_rate", "length", "width"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "finite"):
+                value = float("nan")
+                replace(box, **{field: (value, 0) if isinstance(getattr(box, field), tuple) else value})
+        for field in ContactProperties.__dataclass_fields__:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "finite"):
+                ContactProperties(**{field: float("inf")})
+
     def test_regularized_friction_opposes_sliding_and_adds_equal_opposite_forces(self):
         body = RectangleBody((0, 0), 4, 2)
         wall = RectangleBody((3.75, 0), 4, 2)

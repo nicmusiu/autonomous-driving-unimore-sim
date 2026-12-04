@@ -30,6 +30,21 @@ class ConfigurationTests(TestCase):
         self.assertIsNone(load_config(self.write({"initial_pose": None})).initial_pose)
         self.assertEqual(load_config(self.write({"initial_pose": {}})).initial_pose, PlanarPose())
 
+    def test_runtime_control_distinguishes_bind_and_connect_addresses(self):
+        collision = self.directory / "collision.yaml"
+        collision.write_text("opponents:\n  control_endpoint: tcp://127.0.0.1:5557\n")
+        config = load_config(self.write({"collision_file": "collision.yaml"}))
+        self.assertEqual(config.runtime_bind_endpoint(), "tcp://127.0.0.1:5557")
+        self.assertEqual(config.runtime_connect_endpoint(), config.runtime_bind_endpoint())
+        values = {"telemetry": {"control_bind_endpoint": "tcp://*:5557"}}
+        config = load_config(self.write(values))
+        self.assertEqual(config.runtime_bind_endpoint(), "tcp://*:5557")
+        with self.assertRaisesRegex(ValueError, "concrete connect address"):
+            config.runtime_connect_endpoint()
+        values["telemetry"]["control_connect_endpoint"] = "tcp://127.0.0.1:5557"
+        config = load_config(self.write(values))
+        self.assertEqual(config.runtime_connect_endpoint(), "tcp://127.0.0.1:5557")
+
     def test_relative_paths_resolve_from_config_directory(self):
         config = load_config(self.write({"simulation": {"fmu_path": "model.fmu", "csv": "results/run.csv"}}))
         self.assertEqual(config.simulation.fmu_path, self.directory / "model.fmu")

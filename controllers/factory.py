@@ -13,8 +13,9 @@ class CombinedController(BaseController):
         self._gear_controller = gear_controller
 
     def reset(self):
-        if self._gear_controller is not None:
-            self._gear_controller.reset()
+        for controller in (self._lateral, self._longitudinal, self._gear_controller):
+            if (reset := getattr(controller, "reset", None)) is not None:
+                reset()
 
     def compute(self, sim_time: float, vehicle_state=None) -> VehicleCommand:
         steering = self._lateral.compute(sim_time, vehicle_state)

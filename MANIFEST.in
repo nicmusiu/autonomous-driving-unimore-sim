@@ -1,1 +1,1 @@
-include config/simulation.yaml config/logging.yaml config/models/example/model.yaml
+include config/simulation.yaml config/logging.yaml config/collision.yaml config/models/example/model.yaml

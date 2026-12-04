@@ -70,6 +70,19 @@ class FMUWrapperTests(TestCase):
                     wrapper.initialize(0.0, 1.0)
         self.extract.assert_not_called()
 
+    def test_reinitialize_frees_failed_instance_and_restarts_at_current_time(self):
+        self.wrapper.initialize(0.0, 2.0)
+        self.wrapper.reinitialize(1.0, 2.0, {"vehicle.s_start": 4.0}, {"Integer": 1}, recovering=True)
+        self.fmu.terminate.assert_not_called()
+        self.fmu.freeInstance.assert_called_once()
+        self.assertEqual(self.fmu.setupExperiment.call_args, call(startTime=1.0, stopTime=2.0))
+        self.fmu.setReal.assert_called_once_with([11], [4.0])
+        self.fmu.setInteger.assert_called_once_with([2], [1])
+        self.assertEqual(self.wrapper.time, 1.0)
+        self.fmu.doStep.reset_mock()
+        self.wrapper.step(.02)
+        self.fmu.doStep.assert_called_once_with(currentCommunicationPoint=1.0, communicationStepSize=.02)
+
     def test_typed_io_and_step_timing(self):
         self.assertIsNone(self.wrapper.time)
         self.wrapper.initialize(2.0, 3.0)

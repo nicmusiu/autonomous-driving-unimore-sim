@@ -102,8 +102,8 @@ class TrackVisualizationTests(TestCase):
         window.show()
         app.processEvents()
 
-        view = window._pose_plot.getViewBox()
-        items = {item.name(): item for item in window._pose_plot.listDataItems()}
+        view = window._scene.getViewBox()
+        items = {item.name(): item for item in window._scene.listDataItems()}
         static = {
             "Left boundary": (track.x_left, track.y_left),
             "Right boundary": (track.x_right, track.y_right),
@@ -113,7 +113,7 @@ class TrackVisualizationTests(TestCase):
         self.assertEqual(window._status.text(), "Waiting for telemetry")
         self.assertEqual(window._lateral_error_value.text(), "N/A")
         self.assertEqual(window._heading_error_value.text(), "N/A")
-        self.assertFalse(window._marker.isVisible())
+        self.assertFalse(window._scene._marker.isVisible())
         self.assertTrue(window._overview_button.isChecked())
         overview = view.viewRect()
         self.assertLess(overview.left(), min(track.x_left))
@@ -152,8 +152,8 @@ class TrackVisualizationTests(TestCase):
             self.assertEqual(window._lateral_error_value.text(), "-1.25")
             self.assertEqual(window._heading_error_value.text(), "+45.00")
             self.assertEqual(window._driver_inputs._throttle[0].value(), 60)
-            self.assertTrue(window._marker.isVisible())
-            self.assertAlmostEqual(window._marker.mapToParent(QPointF(550, 115)).x(), 410)
+            self.assertTrue(window._scene._marker.isVisible())
+            self.assertAlmostEqual(window._scene._marker.mapToParent(QPointF(550, 115)).x(), 410)
 
             window._follow_button.click()
             self.assertAlmostEqual(view.viewRect().width(), 100, delta=1)
@@ -167,7 +167,7 @@ class TrackVisualizationTests(TestCase):
             self.assertAlmostEqual(view.viewRect().width(), zoomed.width())
             self.assertAlmostEqual(view.viewRect().center().x(), 430)
             self.assertAlmostEqual(view.viewRect().center().y(), 810)
-            np.testing.assert_array_equal(window._trajectory.getData(), ([420, 430], [805, 810]))
+            np.testing.assert_array_equal(window._scene._trajectory.getData(), ([420, 430], [805, 810]))
 
             window._ego_button.click()
             self.assertAlmostEqual(view.viewRect().width(), zoomed.width())
@@ -180,13 +180,13 @@ class TrackVisualizationTests(TestCase):
             publish(3.2, 430, 810, -pi + 0.01)
             after_wrap = items["Reference"].mapToParent(QPointF(400, 800))
             self.assertLess((after_wrap - before_wrap).manhattanLength(), 1)
-            nose = window._marker.mapToParent(QPointF(550, 115))
+            nose = window._scene._marker.mapToParent(QPointF(550, 115))
             self.assertAlmostEqual(nose.x(), 0)
             self.assertGreater(nose.y(), 0)
-            self.assertEqual(items["Left boundary"].transform(), window._trajectory.transform())
+            self.assertEqual(items["Left boundary"].transform(), window._scene._trajectory.transform())
             self.assertAlmostEqual(view.viewRect().width(), ego_width)
             publish(3.3, 430, 810, None)
-            self.assertFalse(window._marker.isVisible())
+            self.assertFalse(window._scene._marker.isVisible())
             self.assertEqual(items["Reference"].mapToParent(QPointF(400, 800)), after_wrap)
             window._follow_button.click()
             self.assertTrue(items["Reference"].transform().isIdentity())
@@ -225,22 +225,22 @@ class TrackVisualizationTests(TestCase):
         window = TelemetryDashboard(Mock(), TelemetryBuffer(), model=model, walls=walls, show_collision_box=True)
         window._timer.stop()
         self.addCleanup(window.close)
-        wall_item = window._world_items[-1]
+        wall_item = window._scene._world_items[-1]
         vertex = wall_item.path().elementAt(0)
         self.assertEqual((vertex.x, vertex.y), walls.polygons[0][0])
         sample = SimpleNamespace(position_x=10, position_y=12, yaw=pi / 3)
-        window._update_camera(sample)
+        window._scene.place_vehicle(sample)
         box = model.collision_box
         body = RectangleBody((10, 12), box.length, box.width, yaw=sample.yaw,
                              center_offset=(box.offset_x, box.offset_y))
-        item = window._collision_box_item
+        item = window._scene._collision_box_item
         vertex = item.path().elementAt(0)
         from PySide6.QtCore import QPointF
         np.testing.assert_allclose(item.mapToParent(QPointF(vertex.x, vertex.y)).toTuple(), body.corners()[0])
         window._set_camera("ego")
-        window._update_camera(sample)
-        self.assertEqual(wall_item.transform(), window._world_transform)
-        window._update_camera(None)
+        window._scene.place_vehicle(sample)
+        self.assertEqual(wall_item.transform(), window._scene._world_transform)
+        window._scene.place_vehicle(None)
         self.assertFalse(item.isVisible())
         app.processEvents()
 

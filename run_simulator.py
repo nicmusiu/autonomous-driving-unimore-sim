@@ -5,6 +5,7 @@ from pathlib import Path
 
 from zmq import ZMQError
 
+from communication.runtime_control import RuntimeControl
 from communication.remote_controller import RemoteController
 from communication.telemetry_publisher import TelemetryPublisher
 from configuration import ReferencePose, load_config, override
@@ -75,6 +76,13 @@ def main():
             else:
                 controller = make_controller(settings, model_config=config.model, scenario=config.scenario, track=track)
             publisher = stack.enter_context(TelemetryPublisher(telemetry.endpoint)) if telemetry.enabled else None
+            opponents = config.collision.opponents
+            endpoint = config.runtime_bind_endpoint()
+            opponent_control = (
+                stack.enter_context(RuntimeControl.bind(endpoint))
+                if publisher is not None and endpoint and (track is not None or opponents.vehicles)
+                else None
+            )
             run_vehicle(
                 controller, simulation.csv,
                 telemetry_callback=publisher.publish if publisher is not None else None,
@@ -85,7 +93,8 @@ def main():
                 startup_command=startup_command,
                 model_file=config.model.model_file if config.model is not None else None,
                 track=track, collision=config.collision,
-                publish_pose_3d=True,
+                publish_pose_3d=True, opponent_control=opponent_control,
+                enable_position_reset=opponent_control is not None and track is not None,
             )
     except (RuntimeError, ValueError, OSError, ZMQError) as error:
         parser.exit(1, f"{error}\n")

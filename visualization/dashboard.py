@@ -1,36 +1,29 @@
-from math import degrees, remainder, tau
+from math import degrees
+import re
 from time import monotonic
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QPainterPath, QTransform
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
-    QFrame, QGraphicsPathItem, QGridLayout, QHBoxLayout, QLabel, QPushButton, QRadioButton, QVBoxLayout, QWidget,
+    QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QRadioButton, QVBoxLayout, QWidget,
 )
-
-import pyqtgraph as pg
 
 from collision_engine import RectangleBody
 from communication.messages import POSE_HEIGHT
+from communication.runtime_control import (
+    FMU_WAITING, OPPONENTS_ENABLED, RESET_ATTEMPT, RESET_FAILED, opponent_pose_keys,
+)
 from communication.telemetry_subscriber import TelemetrySubscriber
 from models import ModelData
 from scenarios import TrackData
-from scenarios.collision_walls import CollisionWalls
+from scenarios.collision_walls import CollisionWalls, WallGeometry
 from .driver_inputs import DriverInputs
 from .dynamics import acceleration_g, engine_rpm, speed_kmh, valid
 from .telemetry_buffer import TelemetryBuffer, TelemetryStatus
-from .vehicle_item import VehicleItem
+from .scene_2d import Scene2D
 
 
-def _polygon_path(polygons):
-    path = QPainterPath()
-    path.setFillRule(Qt.FillRule.WindingFill)
-    for polygon in polygons:
-        path.moveTo(*polygon[0])
-        for vertex in polygon[1:]:
-            path.lineTo(*vertex)
-        path.closeSubpath()
-    return path
+_OPPONENT_X_KEY = re.compile(r"opponents\.([0-9]+)\.x")
 
 
 class TelemetryDashboard(QWidget):
@@ -44,14 +37,20 @@ class TelemetryDashboard(QWidget):
     def __init__(
         self, subscriber: TelemetrySubscriber, history: TelemetryBuffer, *,
         refresh_rate=30.0, track: TrackData | None = None, model: ModelData | None = None,
-        walls: CollisionWalls | None = None, show_collision_box: bool = False,
+        walls: WallGeometry | CollisionWalls | None = None, show_collision_box: bool = False,
         view_mode: str = "2D", vehicle_height: float = 1.1, mesh_path=None,
         mesh_wheelbase=None, mesh_front_axle_x=None, mesh_ground_offset=None,
+        opponent_control=None,
     ):
         super().__init__()
         self._subscriber = subscriber
         self._history = history
         self._last_status = None
+        self._opponent_control = opponent_control
+        self._opponent_request = None
+        self._opponent_request_sent = False
+        self._reset_pending = None
+        self._reset_sent = False
         self.setObjectName("telemetryDashboard")
         self.setWindowTitle("Vehicle Dynamics Monitor")
         self.resize(1180, 800)
@@ -64,7 +63,7 @@ class TelemetryDashboard(QWidget):
             QFrame#metric { background: #1a2434; border-radius: 7px; }
             QLabel#metricName { color: #b3c1d4; }
             QLabel#metricValue { font-size: 17px; font-weight: 600; }
-            QRadioButton { color: #e9eef7; padding: 3px 5px; }
+            QRadioButton, QCheckBox { color: #e9eef7; padding: 3px 5px; }
             QRadioButton:checked { background: #273b51; border-radius: 4px; }
             QPushButton { color: #e9eef7; background: #263246; border-radius: 4px; padding: 4px 8px; }
             QPushButton:hover, QPushButton:focus { background: #3a4a63; }
@@ -88,18 +87,38 @@ class TelemetryDashboard(QWidget):
         overview.addLayout(position, stretch=4)
         position.addWidget(self._section("Vehicle Position"))
         self._add_camera_controls(position)
-        self._scene_3d = None
-        if view_mode == "3D":
+        self._opponent_checkbox = QCheckBox("Enable opponents")
+        self._opponent_checkbox.setEnabled(False)
+        self._opponent_checkbox.clicked.connect(self._request_opponents)
+        reset_controls = QHBoxLayout()
+        self._reset_position_button = QPushButton("Reset position")
+        self._reset_position_button.clicked.connect(self._request_position_reset)
+        self._reset_position_button.hide()
+        self._reset_position_status = QLabel()
+        reset_controls.addWidget(self._reset_position_button)
+        reset_controls.addWidget(self._reset_position_status)
+        reset_controls.addStretch()
+        position.addLayout(reset_controls)
+        position.addWidget(self._opponent_checkbox)
+        self._opponent_checkbox.hide()
+        box = model.collision_box if model is not None else None
+        corners = (RectangleBody((0, 0), box.length, box.width,
+                                 center_offset=(box.offset_x, box.offset_y)).corners()
+                   if box is not None else ())
+        self._is_3d = view_mode == "3D"
+        if self._is_3d:
             from .scene_3d import Scene3D
 
-            self._scene_3d = Scene3D(
+            self._scene = Scene3D(
                 track, walls, model, vehicle_height, show_collision_box=show_collision_box,
                 mesh_path=mesh_path, mesh_wheelbase=mesh_wheelbase,
                 mesh_front_axle_x=mesh_front_axle_x, mesh_ground_offset=mesh_ground_offset,
+                opponent_corners=corners,
             )
-            position.addWidget(self._scene_3d, stretch=1)
         else:
-            self._init_2d(position, track, walls, model, show_collision_box)
+            self._scene = Scene2D(track, walls, model, show_collision_box=show_collision_box,
+                                  opponent_corners=corners)
+        position.addWidget(self._scene, stretch=1)
         self._pose_value = QLabel("X — m     Y — m     Heading —°")
         position.addWidget(self._pose_value)
 
@@ -133,52 +152,6 @@ class TelemetryDashboard(QWidget):
         self._timer.timeout.connect(self._refresh)
         self._timer.start(round(1000 / refresh_rate))
 
-    def _init_2d(self, position, track, walls, model, show_collision_box):
-        self._pose_plot = pg.PlotWidget(background="#151e2b")
-        self._pose_plot.setAspectLocked(True)
-        self._pose_plot.invertY(False)
-        # Keep the viewport stable when panning changes tick labels.
-        self._pose_plot.getAxis("left").setWidth(65)
-        self._pose_plot.getAxis("bottom").setHeight(38)
-        for axis in ("bottom", "left"):
-            self._pose_plot.getAxis(axis).enableAutoSIPrefix(False)
-            self._pose_plot.getAxis(axis).setTextPen("#b3c1d4")
-        self._pose_plot.showGrid(x=True, y=True, alpha=0.25)
-        self._pose_plot.setMenuEnabled(False)
-        self._track_extent = None
-        self._camera_mode = None
-        self._world_transform = QTransform()
-        self._follow_size = None
-        self._follow_pending = False
-        if track is not None:
-            self._add_track(track)
-        self._trajectory = self._pose_plot.plot(
-            pen=pg.mkPen("#63c9f1", width=2), name="Vehicle path" if track is not None else None,
-        )
-        self._position_dot = self._pose_plot.plot(
-            pen=None, symbol="o", symbolSize=5, symbolPen=None, symbolBrush="#f4b775",
-            name="Vehicle CoM" if track is not None else None,
-        )
-        self._world_items = self._pose_plot.listDataItems()
-        if walls is not None and walls.polygons:
-            wall_item = QGraphicsPathItem(_polygon_path(walls.polygons))
-            wall_item.setBrush(pg.mkBrush("#858991"))
-            wall_item.setPen(pg.mkPen(None))
-            wall_item.setZValue(-1)
-            self._pose_plot.addItem(wall_item)
-            self._world_items.append(wall_item)
-        self._marker = VehicleItem(model)
-        self._pose_plot.addItem(self._marker, ignoreBounds=True)
-        self._collision_box_item = None
-        if show_collision_box and model is not None and (box := model.collision_box) is not None:
-            body = RectangleBody((0, 0), box.length, box.width, center_offset=(box.offset_x, box.offset_y))
-            self._collision_box_item = QGraphicsPathItem(_polygon_path((body.corners(),)))
-            self._collision_box_item.setPen(pg.mkPen("#ffd166", width=1.5))
-            self._collision_box_item.setZValue(11)
-            self._collision_box_item.hide()
-            self._pose_plot.addItem(self._collision_box_item, ignoreBounds=True)
-        position.addWidget(self._pose_plot, stretch=1)
-
     def _add_camera_controls(self, layout):
         controls = QHBoxLayout()
         self._overview_button = QRadioButton("Track Overview")
@@ -197,97 +170,21 @@ class TelemetryDashboard(QWidget):
         modes = {self._overview_button: "overview", self._follow_button: "follow", self._ego_button: "ego"}
         self._set_camera(modes[self.sender()])
 
-    def _add_track(self, track):
-        self._pose_plot.addLegend(colCount=2, labelTextSize="8pt", brush="#151e2b")
-        boundary_pen = pg.mkPen("#bbc4d1", width=1.5)
-        self._pose_plot.plot(track.x_left, track.y_left, name="Left boundary", pen=boundary_pen)
-        self._pose_plot.plot(track.x_right, track.y_right, name="Right boundary", pen=boundary_pen)
-        self._pose_plot.plot(
-            track.x, track.y, name="Reference",
-            pen=pg.mkPen("#73d5a3", width=2, style=Qt.PenStyle.DashLine),
-        )
-        self._pose_plot.plot(
-            track.x[:1], track.y[:1], name="Reference start",
-            pen=None, symbol="d", symbolSize=10, symbolBrush="#e9eef7", symbolPen="#101723",
-        )
-
-        xs = track.x, track.x_left, track.x_right
-        ys = track.y, track.y_left, track.y_right
-        x_min, x_max = min(x.min() for x in xs), max(x.max() for x in xs)
-        y_min, y_max = min(y.min() for y in ys), max(y.max() for y in ys)
-        margin = 0.04 * max(x_max - x_min, y_max - y_min, 1)
-        self._track_extent = QRectF(
-            x_min - margin, y_min - margin, x_max - x_min + 2 * margin, y_max - y_min + 2 * margin,
-        )
     def _reset_track_view(self):
         self._set_camera("overview")
 
     def _set_camera(self, mode):
         {"overview": self._overview_button, "follow": self._follow_button,
          "ego": self._ego_button}[mode].setChecked(True)
-        if self._scene_3d is not None:
-            self._scene_3d.set_camera(mode)
-            if self._history.latest is not None:
-                self._scene_3d.place_vehicle(self._history.latest)
-            return
-        view = self._pose_plot.getViewBox()
-        if self._camera_mode in ("follow", "ego") and not view.state["autoRange"][0]:
-            self._follow_size = view.viewRect().width()
-        self._camera_mode = mode
-        self._follow_pending = mode != "overview"
-        self._pose_plot.setLabel("bottom", "Right [m]" if mode == "ego" else "Global X [m]")
-        self._pose_plot.setLabel("left", "Forward [m]" if mode == "ego" else "Global Y [m]")
-        self._set_world_transform(QTransform())
-        self._update_camera(self._history.latest)
-        if mode == "overview":
-            if self._track_extent is not None:
-                self._pose_plot.setRange(rect=self._track_extent, padding=0)
-            else:
-                view.autoRange()
-
-    def _set_world_transform(self, transform):
-        if transform != self._world_transform:
-            for item in self._world_items:
-                item.setTransform(transform)
-            self._world_transform = transform
-
-    def _update_camera(self, sample):
-        if sample is None or not valid(sample.position_x, sample.position_y):
-            self._marker.hide()
-            if self._collision_box_item is not None:
-                self._collision_box_item.hide()
-            return
-        x, y, yaw = sample.position_x, sample.position_y, sample.yaw
-        if self._camera_mode == "ego" and valid(yaw):
-            transform = QTransform()
-            transform.rotate(90 - degrees(remainder(yaw, tau)))
-            transform.translate(-x, -y)
-            self._set_world_transform(transform)
-        if self._camera_mode != "overview" and (self._camera_mode != "ego" or valid(yaw)):
-            self._center_track_view(self._world_transform.map(QPointF(x, y)))
-        if valid(yaw):
-            self._marker.place(x, y, yaw, self._world_transform)
+        latest = self._history.latest
+        if self._is_3d:
+            self._scene.set_camera(mode)
+            if latest is not None:
+                self._scene.place_vehicle(latest)
         else:
-            self._marker.hide()
-        if self._collision_box_item is not None:
-            if valid(yaw):
-                pose = QTransform()
-                pose.translate(x, y)
-                pose.rotate(degrees(remainder(yaw, tau)))
-                self._collision_box_item.setTransform(pose * self._world_transform)
-            self._collision_box_item.setVisible(valid(yaw))
-
-    def _center_track_view(self, center):
-        view = self._pose_plot.getViewBox()
-        if self._follow_pending:
-            width = self._follow_size or (100 if self._track_extent is not None else 32)
-            visible = QRectF(0, 0, width, width * max(view.height(), 1) / max(view.width(), 1))
-            self._follow_pending = False
-        else:
-            visible = view.viewRect()
-        visible.moveCenter(center)
-        view.setRange(rect=visible, padding=0)
-        self._follow_size = view.viewRect().width()
+            self._scene.set_camera(mode, latest)
+            if latest is not None:
+                self._draw_opponents(latest)
 
     @staticmethod
     def _section(name):
@@ -310,7 +207,67 @@ class TelemetryDashboard(QWidget):
         layout.addWidget(card, row, column)
         return value
 
+    def _request_position_reset(self):
+        signals = self._history.latest.additional_signals or {}
+        self._reset_pending = signals[RESET_ATTEMPT]
+        self._reset_sent = False
+        self._update_position_reset(signals)
+        self._send_position_reset()
+
+    def _send_position_reset(self):
+        if self._reset_pending is not None and not self._reset_sent:
+            self._reset_sent = self._opponent_control.send_reset()
+
+    def _update_position_reset(self, signals):
+        attempt = signals.get(RESET_ATTEMPT)
+        available = type(attempt) is int and self._opponent_control is not None
+        if available and self._reset_pending is not None and attempt != self._reset_pending:
+            self._reset_pending = None
+        self._reset_position_button.setVisible(available)
+        self._reset_position_button.setEnabled(available and self._reset_pending is None)
+        if self._reset_pending is not None:
+            message = "Reset requested"
+        elif signals.get(RESET_FAILED):
+            message = "Reset failed. See simulator output."
+        elif signals.get(FMU_WAITING):
+            message = "FMU stopped. Reset position to resume."
+        else:
+            message = ""
+        self._reset_position_status.setText(message)
+        self._reset_position_status.setVisible(bool(message))
+
+    def _request_opponents(self, enabled):
+        self._opponent_request = enabled
+        self._opponent_request_sent = False
+        self._opponent_checkbox.setEnabled(False)
+        self._send_opponent_request()
+
+    def _send_opponent_request(self):
+        if self._opponent_request is not None and not self._opponent_request_sent:
+            self._opponent_request_sent = self._opponent_control.send(self._opponent_request)
+
+    def _draw_opponents(self, sample):
+        signals = sample.additional_signals or {}
+        enabled = signals.get(OPPONENTS_ENABLED)
+        self._opponent_checkbox.setVisible(type(enabled) is bool)
+        if enabled is self._opponent_request:
+            self._opponent_request = None
+        if self._opponent_request is None:
+            self._opponent_checkbox.setChecked(enabled is True)
+            self._opponent_checkbox.setEnabled(type(enabled) is bool and self._opponent_control is not None)
+        poses = {}
+        if enabled is True:
+            for key in signals:
+                if match := _OPPONENT_X_KEY.fullmatch(key):
+                    index = match[1]
+                    pose = tuple(signals.get(channel) for channel in opponent_pose_keys(index))
+                    if valid(*pose):
+                        poses[index] = pose
+        self._scene.place_opponents(poses)
+
     def _refresh(self):
+        self._send_opponent_request()
+        self._send_position_reset()
         updated = False
         for _ in range(self._MAX_SAMPLES_PER_FRAME):
             try:
@@ -320,8 +277,8 @@ class TelemetryDashboard(QWidget):
             if sample is None:
                 break
             self._history.append(sample, monotonic())
-            if self._scene_3d is not None:
-                self._scene_3d.advance_wheels(sample)
+            if self._is_3d:
+                self._scene.advance_wheels(sample)
             updated = True
         if updated:
             self._draw_samples()
@@ -345,6 +302,8 @@ class TelemetryDashboard(QWidget):
         self._heading_error_value.setText(f"{degrees(heading):+.2f}" if valid(heading) else "N/A")
         self._driver_inputs.set_command(latest.applied_command)
         self._draw_pose(samples)
+        self._draw_opponents(latest)
+        self._update_position_reset(latest.additional_signals or {})
 
     def _draw_pose(self, samples):
         latest = samples[-1]
@@ -359,29 +318,24 @@ class TelemetryDashboard(QWidget):
         y = np.fromiter((sample.position_y for sample in samples), dtype=float)
         finite = np.isfinite(x) & np.isfinite(y)
         # A reset or a missing position breaks the line in either viewport.
-        continuous = times[1:] >= times[:-1]
-        if self._scene_3d is not None:
+        generations = np.fromiter((sample.reset_generation or 0 for sample in samples), dtype=int)
+        continuous = (times[1:] >= times[:-1]) & (generations[1:] == generations[:-1])
+        if self._is_3d:
             z_history = np.fromiter(((sample.additional_signals or {}).get(POSE_HEIGHT) for sample in samples),
                                     dtype=float)
             finite &= np.isfinite(z_history)
-            self._scene_3d.set_trajectory(np.column_stack((x, y, z_history)),
+            self._scene.set_trajectory(np.column_stack((x, y, z_history)),
                                           continuous & finite[:-1] & finite[1:])
-            if self._scene_3d.place_vehicle(latest):
+            if self._scene.place_vehicle(latest):
                 z = latest.additional_signals[POSE_HEIGHT]
                 self._pose_value.setText("     ".join((*fields, f"Z {z:.2f} m")))
             else:
                 self._pose_value.setText("Waiting for 3D pose telemetry")
             return
 
-        pose_connect = np.append(continuous & finite[:-1] & finite[1:], False)
-        self._trajectory.setData(x, y, connect=pose_connect)
-
+        self._scene.set_trajectory(np.column_stack((x, y)), continuous & finite[:-1] & finite[1:])
+        self._scene.place_vehicle(latest)
         self._pose_value.setText("     ".join(fields))
-        if valid(position_x, position_y):
-            self._position_dot.setData([position_x], [position_y])
-        else:
-            self._position_dot.clear()
-        self._update_camera(latest)
 
     def _update_status(self):
         status = self._history.status(monotonic())

@@ -9,54 +9,12 @@ import numpy as np
 
 from configuration import step_count as _step_count
 from controllers import BaseController, VehicleCommand
-from .fmu_wrapper import FMUWrapper
+from vehicle_state import VehicleState
+from .fmu_wrapper import FMU_RUNTIME_ERRORS, FMUWrapper, InvalidFMUState
+from .position_reset import PositionReset, ResetRecovery
 
 if TYPE_CHECKING:
     from scenarios.projection import TrackingError
-
-
-@dataclass(frozen=True)
-class VehicleState:
-    """Vehicle signals at a communication point, with time in seconds."""
-
-    sim_time: float
-    longitudinal_velocity: float
-    engine_speed: float
-    current_gear: int
-    wheel_angular_velocities: tuple[float, float, float, float]
-    position_x: float | None = None
-    position_y: float | None = None
-    yaw: float | None = None
-    lateral_velocity: float | None = None
-    yaw_rate: float | None = None
-    longitudinal_acceleration: float | None = None
-    lateral_acceleration: float | None = None
-    applied_command: VehicleCommand | None = None
-    chassis_x: float | None = None
-    chassis_y: float | None = None
-    rear_axle_x: float | None = None
-    rear_axle_y: float | None = None
-    tracking_s: float | None = None
-    lateral_error: float | None = None
-    heading_error: float | None = None
-
-    @property
-    def com_x(self) -> float | None:
-        return self.position_x
-
-    @property
-    def com_y(self) -> float | None:
-        return self.position_y
-
-    @property
-    def vx(self) -> float:
-        """Longitudinal velocity feedback in vehicle axes."""
-        return self.longitudinal_velocity
-
-    @property
-    def vy(self) -> float | None:
-        """Lateral velocity feedback in vehicle axes."""
-        return self.lateral_velocity
 
 
 @dataclass
@@ -75,7 +33,7 @@ class SimulationEngine:
         dt_controller: float,
         state_variables,
         command_inputs: Callable[[VehicleCommand], dict] | None = None,
-        step_inputs: Callable[[dict], dict] | None = None,
+        step_inputs: Callable[[float, dict], dict] | None = None,
         step_output_names=(),
         output_names=(),
         sample_callback: Callable[[VehicleState, dict, float | None], None] | None = None,
@@ -84,6 +42,7 @@ class SimulationEngine:
         tracking_projection: Callable[[float, float, float], TrackingError] | None = None,
         startup_command: Callable[[VehicleState, Callable[[], None] | None], VehicleCommand] | None = None,
         startup_telemetry: Callable[[VehicleState, dict], None] | None = None,
+        position_reset: PositionReset | None = None,
     ):
         """Accept a state mapping keyed by VehicleState fields other than sim_time.
 
@@ -92,7 +51,7 @@ class SimulationEngine:
         Map rear_wheel_centers to the (X, Y) FMU names of each rear wheel.
         If configured, acquisition starts at initialization and runs at each
         aligned communication point, including the final point if aligned.
-        Step inputs use fresh step_output_names at every FMU step.
+        Step inputs receive elapsed simulation time and fresh step outputs at every FMU step.
         With real_time enabled, wait for each completed step's wall-clock deadline.
         """
         if not isfinite(dt_fmu) or dt_fmu <= 0:
@@ -104,6 +63,9 @@ class SimulationEngine:
         self._tracking_projection = tracking_projection
         self._startup_command = startup_command
         self._startup_telemetry = startup_telemetry
+        self._position_reset = position_reset
+        self._generation = None
+        self._tracking_s = None
         self._sample_steps = (
             None if dt_sample is None else _step_count(dt_sample, dt_fmu, "dt_sample")
         )
@@ -111,7 +73,11 @@ class SimulationEngine:
         self._controller = controller
         self._command_inputs = command_inputs
         self._step_inputs = step_inputs
-        self._step_read_names = tuple(step_output_names)
+        self._reset_read_names = (
+            (state_variables["position_x"], state_variables["position_y"], *position_reset.output_names)
+            if position_reset is not None else ()
+        )
+        self._step_read_names = tuple(dict.fromkeys((*step_output_names, *self._reset_read_names)))
         self._dt_fmu = dt_fmu
         self._real_time = real_time
         self._state_names = (
@@ -162,7 +128,8 @@ class SimulationEngine:
             if all(isfinite(value) for value in (left_x, left_y, right_x, right_y)):
                 feedback["rear_axle_x"] = (left_x + right_x) * 0.5
                 feedback["rear_axle_y"] = (left_y + right_y) * 0.5
-        return VehicleState(sim_time, velocity, engine_speed, int(gear), wheels, **feedback)
+        return VehicleState(sim_time, velocity, engine_speed, int(gear), wheels,
+                            reset_generation=self._generation, **feedback)
 
     def _sample_due(self, step_index):
         return self._sample_steps is not None and step_index % self._sample_steps == 0
@@ -172,6 +139,7 @@ class SimulationEngine:
         metrics = {}
         if self._tracking_projection is not None and all(value is not None and isfinite(value) for value in pose):
             error = self._tracking_projection(*pose)
+            self._tracking_s = error.s
             metrics = dict(tracking_s=error.s, lateral_error=error.lateral_error,
                            heading_error=error.heading_error)
         return replace(state, applied_command=command, **metrics)
@@ -184,6 +152,11 @@ class SimulationEngine:
         """Run the FMU and acquire timestamped samples on the configured grid."""
         n_steps = _step_count(stop_time - start_time, self._dt_fmu, "Simulation duration")
         tat_ms = np.empty(n_steps)
+
+        reset = self._position_reset
+        self._generation = self._tracking_s = None
+        recovery = ResetRecovery(reset, self._fmu, self._reset_read_names) if reset is not None else None
+        state = VehicleState(start_time, 0.0, 0.0, 1, (0.0,) * 4)
 
         try:
             self._fmu.initialize(start_time, stop_time)
@@ -198,6 +171,8 @@ class SimulationEngine:
                 )
                 values = self._fmu.get_outputs(names)
                 state = self._make_state(start_time, values)
+                if recovery is not None:
+                    recovery.remember_position(values)
                 publish_initial = None
                 if self._startup_telemetry is not None:
                     snapshot = self._sample_state(state, initial_command)
@@ -207,27 +182,67 @@ class SimulationEngine:
                         self._startup_telemetry(snapshot, outputs)
 
                 command = self._startup_command(state, publish_initial)
-            loop_started = perf_counter()
-            for index in range(n_steps):
+            measured_start = loop_started = perf_counter()
+            index = 0
+            acquired = False
+            while index < n_steps:
                 sim_time = start_time + index * self._dt_fmu
-                controller_due = index % self._controller_steps == 0
+                restarted = False
+                if recovery is not None:
+                    paused_since = recovery.at_boundary(sim_time, stop_time, state, self._tracking_s)
+                    if paused_since is not None:
+                        restarted = True
+                        self._controller.reset()
+                        self._generation = (self._generation or 0) + 1
+                        state = replace(state, reset_generation=self._generation)
+                        self._tracking_s = None
+                        loop_started += perf_counter() - paused_since
+                        recovery.report()
+                    if recovery.waiting:
+                        recovery.report()
+                        sleep(0.1)
+                        continue
+
+                controller_due = restarted or index % self._controller_steps == 0
                 sample_due = self._sample_due(index)
-                startup_complete = index == 0 and self._startup_command is not None
-                if not startup_complete and (controller_due or sample_due):
-                    values = self._fmu.get_outputs(self._sample_read_names if sample_due else self._state_read_names)
-                    state = self._make_state(sim_time, values)
-                elif not startup_complete and self._step_read_names:
-                    values = self._fmu.get_outputs(self._step_read_names)
-                if controller_due:
-                    if not startup_complete:
-                        command = self._controller.compute(sim_time, state)
-                    inputs = self._map_command(command)
-                self._fmu.set_inputs(inputs if self._step_inputs is None else {**inputs, **self._step_inputs(values)})
-                if sample_due:
-                    self._acquire(state, command, values, tat_ms[index - 1] if index else None)
-                tat_ms[index] = self._fmu.step(self._dt_fmu)
+                startup_complete = not restarted and index == 0 and self._startup_command is not None
+                try:
+                    if not startup_complete and (controller_due or sample_due):
+                        values = self._fmu.get_outputs(
+                            self._sample_read_names if sample_due else self._state_read_names)
+                    elif not startup_complete and self._step_read_names:
+                        values = self._fmu.get_outputs(self._step_read_names)
+                    if recovery is not None:
+                        recovery.observe(values)
+                    if not startup_complete and (controller_due or sample_due):
+                        snapshot = self._make_state(sim_time, values)
+                        if reset is not None and not all(map(isfinite, (
+                            snapshot.vx, snapshot.engine_speed, *snapshot.wheel_angular_velocities,
+                        ))):
+                            raise InvalidFMUState("Non-finite ego velocity, engine speed or wheel speed")
+                        state = snapshot
+                    if controller_due:
+                        if not startup_complete:
+                            command = self._controller.compute(sim_time, state)
+                        inputs = self._map_command(command)
+                    step_inputs = inputs
+                    if self._step_inputs is not None:
+                        loads = reset.initial_inputs if restarted else self._step_inputs(index * self._dt_fmu, values)
+                        step_inputs = {**loads, **inputs} if restarted else {**inputs, **loads}
+                    self._fmu.set_inputs(step_inputs)
+                    if sample_due and not acquired:
+                        self._acquire(state, command, values, tat_ms[index - 1] if index else None)
+                        acquired = True
+                    tat_ms[index] = self._fmu.step(self._dt_fmu)
+                except FMU_RUNTIME_ERRORS as error:
+                    if recovery is None or not recovery.on_failure(error, sim_time, state):
+                        raise
+                    continue
+
+                index += 1
+                acquired = False
                 if self._real_time:
-                    deadline = loop_started + (index + 1) * self._dt_fmu
+                    deadline = loop_started + index * self._dt_fmu
                     remaining = deadline - perf_counter()
                     if remaining > 0:
                         sleep(remaining)
@@ -235,8 +250,11 @@ class SimulationEngine:
                 values = self._fmu.get_outputs(self._sample_read_names)
                 final_state = self._make_state(start_time + n_steps * self._dt_fmu, values)
                 self._acquire(final_state, command, values, tat_ms[-1])
-            total_loop_time_s = perf_counter() - loop_started
+            total_loop_time_s = perf_counter() - measured_start
         finally:
-            self._fmu.close()
+            if recovery is None or not recovery.waiting:
+                self._fmu.close()
+            else:
+                self._fmu.close(terminate=False)
 
         return SimulationResult(tat_ms, total_loop_time_s)

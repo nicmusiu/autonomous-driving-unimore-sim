@@ -20,17 +20,17 @@ class FMUWallCollisionTests(TestCase):
         values[vehicle_run._ACTUATOR_POSITION[2]] = 0.6
         contacts = (CollisionLoads(force_a=(-8, 0), moment_a=7),
                     CollisionLoads(force_a=(0, 4), moment_a=-3))
-        walls = Mock(resolve=Mock(return_value=contacts))
+        walls = Mock(resolve_groups=Mock(return_value=(contacts,)))
         for height, expected in ((0.0, (0.2, 0.4)), (-0.15, (0.5, 1.0))):
             with self.subTest(height=height):
                 loads = vehicle_run._collision_inputs(values, CollisionBox(1, 1), walls, height)
-                self.assertEqual(walls.resolve.call_args.args[0].yaw, pi / 2)
+                self.assertEqual(walls.resolve_groups.call_args.args[0].yaw, pi / 2)
                 self.assertEqual(tuple(loads.values())[:3], (-4, 2, 0))
                 self.assertAlmostEqual(loads["collisionTorques[1]"], expected[0])
                 self.assertAlmostEqual(loads["collisionTorques[2]"], expected[1])
                 self.assertEqual(loads["collisionTorques[3]"], 2)
         # A world -X wall reaction points left for a vehicle heading along +Y.
-        walls.resolve.return_value = (contacts[0],)
+        walls.resolve_groups.return_value = ((contacts[0],),)
         values[vehicle_run._ACTUATOR_POSITION[2]] = values[vehicle_run._COM_POSITION[2]]
         loads = vehicle_run._collision_inputs(values, CollisionBox(1, 1), walls, -0.15)
         self.assertAlmostEqual(loads["collisionTorques[2]"], 1.2)  # world +Y is the vehicle roll axis
@@ -49,7 +49,8 @@ class FMUWallCollisionTests(TestCase):
             ((first, empty, second), (-4, 2, 0, 0, 0, 2)),
         ):
             with self.subTest(contacts=contacts):
-                walls = Mock(resolve=Mock(return_value=contacts))
+                active = tuple(load for load in contacts if load.force_a != (0.0, 0.0))
+                walls = Mock(resolve_groups=Mock(return_value=(active,) if active else ()))
                 inputs = vehicle_run._collision_inputs(values, CollisionBox(1, 1), walls)
                 self.assertEqual(tuple(inputs.values()), expected)
 

@@ -24,6 +24,9 @@ class VehicleCommand:
 
 
 class BaseController(ABC):
+    def reset(self):
+        """Clear state associated with the previous ego instance."""
+
     @abstractmethod
     def compute(self, sim_time: float, vehicle_state=None) -> VehicleCommand:
         """Compute a command at the given simulation time in seconds."""

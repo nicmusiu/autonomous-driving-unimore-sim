@@ -30,14 +30,20 @@ Edit [config/simulation.yaml](config/simulation.yaml) to select a run. Relative 
 | `controller.lateral` | `type: pure_pursuit` and `lookahead_distance` in meters |
 | `controller.longitudinal` | `type: proportional`, `target_speed` in m/s, `kp_throttle` and `kp_brake` |
 | `controller.gear_controller` | `enabled`, `n_gears`, RPM thresholds `rpm_up` and `rpm_down`, and `min_shift_time` in simulation seconds |
-| `collision` | `enabled`, normal contact `stiffness` and `damping` in SI units, hard-boundary `wall_thickness` in meters, `friction_coefficient`, `friction_velocity_epsilon` in m/s, and `contact_height_offset` in meters relative to the vehicle CoM. Walls use the track's optional `Xl_hard`/`Yl_hard` and `Xr_hard`/`Yr_hard` pairs. |
-| `gui.view_mode` | `"2D"` (default) or `"3D"`. The 3D view uses the local `assets/vehicles/F1_Car.obj` mesh. Set `gui.vehicle_height` in meters for the optional collision outline. |
-| `telemetry` | `enabled`, `endpoint` |
+| `collision_file` | Path to [config/collision.yaml](config/collision.yaml), which defines wall and opponent collision settings. |
+| `gui.view_mode` | `"2D"` (default) or `"3D"`. The 3D view uses the local `assets/vehicles/F1_Car.obj` mesh. Ego and opponents share this mesh. Set `gui.show_collision_box` to display collision outlines and `gui.vehicle_height` to set their height in meters. |
+| `telemetry` | `enabled`, `endpoint`, optional `control_bind_endpoint` and `control_connect_endpoint` |
 | `gui` | `refresh_rate` in Hz, `history_size` in received samples |
 
 The controller and acquisition periods both default to 20 ms. Controller communication and telemetry use separate loopback TCP endpoints on ports 5555 and 5556.
 
 Edit [config/logging.yaml](config/logging.yaml) to set `sample_period` in seconds and change the ordered `signals` mapping from internal names to CSV headers. Comment out entries with `#` to disable columns, reorder them to move columns, and edit aliases to rename them. If omitted, `sim_time` is inserted as the first column. Aliases label values in their existing units. The CSV mask applies only to the file.
+
+In [config/collision.yaml](config/collision.yaml), `enabled` controls walls from the track's optional hard-boundary pairs. Walls and opponents share `stiffness`, `damping`, `friction_coefficient`, `friction_velocity_epsilon` and `contact_height_offset`. `wall_thickness` applies to walls. Set `opponents.enabled: true` to start with ghosts active. Each entry under `opponents.vehicles` defines a unique `name`, `initial_s` in meters along the reference, `speed` in meters per second along the reference, and `lateral_offset` in meters (positive to the left). Ghosts inherit the ego vehicle's collision box.
+
+For live control, run both processes with the same simulation YAML, enable telemetry, and set `telemetry.control_bind_endpoint` (the example uses loopback port 5557). Use `telemetry.control_connect_endpoint` for a remote GUI or wildcard bind. Existing configurations can still use `opponents.control_endpoint`. The **Enable opponents** checkbox takes effect at an FMU step boundary and applies to both viewports and collision detection. Wall settings are independent.
+
+**Reset position** reinitializes ego at standstill in first gear on the nearest reference segment, using the last valid CoM and tracking station. It uses the same GUI control endpoint as the opponent checkbox and is available with or without opponents. Simulation time and opponent motion are preserved. If the simulator stops with an FMI error during driving, use the button to retry reinitialization and resume.
 
 ## Run
 

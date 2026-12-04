@@ -1,20 +1,20 @@
-from csv import writer
 from dataclasses import replace
 from math import atan2, isfinite
 
-import numpy as np
-
-from collision_engine import RectangleBody
+from collision_engine import ContactProperties, RectangleBody, resolve_collision
 from communication.messages import POSE_HEIGHT, POSE_ROTATION
 from configuration import CollisionConfig, PlanarPose
 from models import load_model
 from scenarios.collision_walls import CollisionWalls
+from scenarios.opponents import OpponentTrajectory
+from scenarios.projection import TrackProjection
 
-from .csv_logging import csv_value, load_logging_config
-from .fmu_wrapper import FMUWrapper
+from .csv_logging import load_logging_config
+from .fmu_wrapper import FMUWrapper, InvalidFMUState
+from .position_reset import PositionReset
 from .simulation_engine import SimulationEngine
+from .vehicle_output import FMU_DIAGNOSTICS, VehicleOutput, print_timing
 
-FMU_DIAGNOSTICS = ("CPUtime", "EventCounter")
 COLLISION_PORTS = tuple(f"{name}[{i}]" for name in ("collisionForces", "collisionTorques") for i in (1, 2, 3))
 
 _VELOCITY_SENSOR = "vehicle.body.sensors.velocitySensor"
@@ -85,7 +85,7 @@ _COLLISION_STATE = (
 )
 
 
-def _collision_inputs(values, box, walls, contact_height_offset=0.0):
+def _collision_inputs(values, box, walls, contact_height_offset=0.0, *, opponents=(), contact_settings=None):
     x, y, z = (values[name] for name in _COM_POSITION)
     sx, sy, sz = (values[name] for name in _SENSOR_POSITION)
     vx, vy, vz = (values[name] for name in _SENSOR_VELOCITY)
@@ -94,7 +94,7 @@ def _collision_inputs(values, box, walls, contact_height_offset=0.0):
     heading_x, heading_y = (values[name] for name in state_variables["yaw_matrix"])
     yaw = atan2(heading_y, heading_x)
     if not all(isfinite(values[name]) for name in _COLLISION_STATE) or (heading_x == heading_y == 0):
-        raise ValueError("FMU returned invalid collision kinematics")
+        raise InvalidFMUState("FMU returned invalid collision kinematics")
 
     # Sensor velocities are local. Transform to world and shift velocity to the total CoM.
     omega_x = t11 * wx + t21 * wy + t31 * wz
@@ -107,19 +107,18 @@ def _collision_inputs(values, box, walls, contact_height_offset=0.0):
         velocity=(world_vx, world_vy), yaw_rate=omega_z,
     )
     fx = fy = mz_com = 0.0
-    active_contacts = 0
-    for contact in walls.resolve(vehicle):
-        if contact.force_a == (0.0, 0.0):
-            continue
-        fx += contact.force_a[0]
-        fy += contact.force_a[1]
-        mz_com += contact.moment_a
-        active_contacts += 1
-    if active_contacts:
-        fx /= active_contacts
-        fy /= active_contacts
-        mz_com /= active_contacts
-    # The height is common to all contacts, so these two components can use the mean force.
+    for group in walls.resolve_groups(vehicle) if walls is not None else ():
+        fx += sum(loads.force_a[0] for loads in group) / len(group)
+        fy += sum(loads.force_a[1] for loads in group) / len(group)
+        mz_com += sum(loads.moment_a for loads in group) / len(group)
+    properties = (contact_settings if isinstance(contact_settings, ContactProperties)
+                  else ContactProperties(**(contact_settings or {})))
+    for opponent in opponents:
+        loads = resolve_collision(vehicle, opponent, properties=properties)
+        fx += loads.force_a[0]
+        fy += loads.force_a[1]
+        mz_com += loads.moment_a
+    # The height is common to all contacts, so use the resultant planar force.
     mx_com = -contact_height_offset * fy
     my_com = contact_height_offset * fx
     # Preserve the resultant wrench when translating it to the FMU application point.
@@ -133,12 +132,9 @@ def _collision_inputs(values, box, walls, contact_height_offset=0.0):
 def run_vehicle(
     controller, csv_file, *, archive, duration, fmu_step, controller_period, initial_pose=None,
     telemetry_callback=None, logging=None, real_time=False, tracking_projection=None, startup_command=None,
-    model_file=None, track=None, collision=CollisionConfig(), publish_pose_3d=False,
+    model_file=None, track=None, collision=CollisionConfig(), publish_pose_3d=False, opponent_control=None, enable_position_reset=False,
 ):
     logging = logging or load_logging_config(None, fmu_step)
-    signals, aliases = zip(*logging.columns)
-    additional = dict(logging.additional_signals)
-    diagnostics = tuple(name for name in FMU_DIAGNOSTICS if name in signals)
     model = load_model(model_file) if model_file is not None else None
     inputs = model.fmu_inputs if model is not None else None
     collision_ports = {spec.name for spec in inputs or () if spec.name in COLLISION_PORTS}
@@ -148,6 +144,11 @@ def run_vehicle(
             raise ValueError("Collision load ports must be Real inputs reserved for collision loads")
         inputs = tuple(replace(spec, default=0.0) if spec.name in collision_ports else spec for spec in inputs)
     fmu = FMUWrapper(archive, initial_parameters=planar_initial_parameters(initial_pose), inputs=inputs)
+    if enable_position_reset and not all(
+        fmu.has_initial_parameter(name) for name in planar_initial_parameters(PlanarPose())
+    ):
+        print("Position reset unavailable. The FMU does not expose writable planar pose parameters.", flush=True)
+        enable_position_reset = False
     pose_signals = (_POSE_3D if telemetry_callback is not None and publish_pose_3d
                     and all(fmu.has_variable(name) for name in _POSE_3D.values()) else {})
     telemetry_signals = {
@@ -155,63 +156,101 @@ def run_vehicle(
         if telemetry_callback is not None and fmu.has_variable(name)
     }
     telemetry_signals.update(pose_signals)
+    opponents = collision.opponents
+    enabled = opponents.enabled
+    can_run_opponents = bool(opponents.vehicles and (enabled or opponent_control is not None))
+    box = model.collision_box if model is not None else None
+    if can_run_opponents and track is None:
+        raise ValueError("Opponents require a configured track reference")
+    walls = CollisionWalls.from_track(track, collision) if collision_ports else None
+    zero_loads = dict.fromkeys(collision_ports, 0.0)
     step_inputs = None
     step_output_names = ()
+    trajectory = None
+    if walls is not None or can_run_opponents:
+        if collision_ports != set(COLLISION_PORTS):
+            raise ValueError("Collision response requires all three force and all three torque inputs")
+        if box is None:
+            raise ValueError("Collision response requires a configured vehicle collision_box")
+        step_output_names = _COLLISION_STATE
+        fmu.prepare_outputs(step_output_names)
+    if can_run_opponents:
+        trajectory = OpponentTrajectory(track, box)
+    contact_settings = collision.contact_properties
+    bodies_time, bodies = None, ()
+
+    def opponent_bodies(elapsed):
+        nonlocal bodies_time, bodies
+        if not enabled or trajectory is None:
+            return ()
+        if elapsed != bodies_time:
+            bodies = tuple(trajectory.body(opponent, elapsed) for opponent in opponents.vehicles)
+            bodies_time = elapsed
+        return bodies
+
+    def opponent_snapshot(elapsed):
+        return enabled, opponent_bodies(elapsed)
+
+    def poll_runtime():
+        nonlocal enabled
+        enabled = opponent_control.receive(enabled)
+
     if collision_ports:
-        zero_loads = dict.fromkeys(collision_ports, 0.0)
-
-        def step_inputs(_values):
-            return zero_loads
-
-        walls = CollisionWalls.from_track(track, collision)
-        if walls is not None:
-            if collision_ports != set(COLLISION_PORTS):
-                raise ValueError("Collision response requires all three force and all three torque inputs")
-            if model.collision_box is None:
-                raise ValueError("Collision response requires a configured vehicle collision_box")
-            step_output_names = _COLLISION_STATE
-            fmu.prepare_outputs(step_output_names)
-
-            def step_inputs(values):
-                return _collision_inputs(values, model.collision_box, walls, collision.contact_height_offset)
+        def step_inputs(elapsed, values):
+            if trajectory is not None and opponent_control is not None and not enable_position_reset:
+                poll_runtime()
+            active_bodies = opponent_bodies(elapsed)
+            if walls is None and not active_bodies:
+                return zero_loads
+            return _collision_inputs(values, box, walls, collision.contact_height_offset,
+                                     opponents=active_bodies, contact_settings=contact_settings)
     bindings = tuple((spec.name, spec.command) for spec in inputs or () if spec.command is not None)
 
     def command_inputs(command):
         return {name: value for name, field in bindings if (value := getattr(command, field)) is not None}
 
-    if additional:
+    if enable_position_reset:
+        if track is None or opponent_control is None or telemetry_callback is None:
+            raise ValueError("Position reset requires a reference track, GUI control and telemetry")
+        projection = tracking_projection if isinstance(tracking_projection, TrackProjection) else TrackProjection(track)
+        station_signal = next((name for name in ("S_ego", "vehicle.S_ego") if fmu.has_variable(name)), None)
+
+        def reset_requested():
+            poll_runtime()
+            return opponent_control.take_reset()
+
+        def reset_parameters(values, previous_s):
+            pose = projection.reset_pose(
+                *(values[name] for name in _COM_POSITION[:2]), s_hint=values.get(station_signal),
+                fallback_s=previous_s,
+            )
+            parameters = planar_initial_parameters(pose)
+            for name, value in (("vehicle.v_start", 0.0), ("vehicle.initialGear", 1)):
+                if fmu.has_initial_parameter(name):
+                    parameters[name] = value
+            return parameters
+
+        reset_inputs = {name: 0.0 for name in COLLISION_PORTS if name in zero_loads or fmu.has_input(name)}
+        for name, command in bindings:
+            reset_inputs[name] = 1 if command == "gear" else 0.0
+        if fmu.has_input("gear"):
+            reset_inputs["gear"] = 1
+
+    if logging.additional_signals:
         try:
-            fmu.prepare_outputs(additional)
+            fmu.prepare_outputs(dict(logging.additional_signals))
         except (ValueError, TypeError) as error:
             raise ValueError(f"Invalid additional_signals configuration: {error}") from error
     with open(csv_file, "w", newline="", encoding="utf-8") as stream:
-        csv = writer(stream, lineterminator="\n")
-        csv.writerow((*aliases, *additional.values()))
-
-        def additional_values(outputs):
-            return {name: value if isfinite(value) else None
-                    for name in additional if (value := outputs[name]) is not None}
-
-        def publish(state, extra, outputs):
-            if telemetry_signals:
-                extra.update({key: outputs[name] for key, name in telemetry_signals.items()
-                              if isfinite(outputs[name])})
-            if additional or telemetry_signals:
-                telemetry_callback(state, additional_signals=extra)
-            else:
-                telemetry_callback(state)
-
-        def acquire(state, outputs, tat_ms):
-            extra = additional_values(outputs)
-            timing_outputs = {name: outputs[name] for name in diagnostics}
-            csv.writerow([*(csv_value(signal, state, timing_outputs, tat_ms) for signal in signals),
-                          *(extra.get(name) for name in additional)])
-            if telemetry_callback is not None:
-                publish(state, extra, outputs)
-
-        def publish_initial(state, outputs):
-            publish(state, additional_values(outputs), outputs)
-
+        output = VehicleOutput(
+            stream, logging, telemetry_callback, telemetry_signals,
+            opponent_snapshot=opponent_snapshot if trajectory is not None else None,
+            position_reset=enable_position_reset,
+        )
+        position_reset = (PositionReset(
+            reset_requested, reset_parameters, reset_inputs, output.report_reset,
+            (station_signal,) if station_signal is not None else (),
+        ) if enable_position_reset else None)
         engine = SimulationEngine(
             fmu,
             controller,
@@ -221,34 +260,15 @@ def run_vehicle(
             command_inputs=command_inputs if inputs is not None else None,
             step_inputs=step_inputs,
             step_output_names=step_output_names,
-            output_names=tuple(dict.fromkeys((*diagnostics, *additional, *telemetry_signals.values()))),
-            sample_callback=acquire,
+            output_names=output.output_names,
+            sample_callback=output.acquire,
             dt_sample=logging.sample_period,
             real_time=real_time,
             tracking_projection=tracking_projection,
             startup_command=startup_command,
-            startup_telemetry=publish_initial if telemetry_callback is not None else None,
+            startup_telemetry=output.publish_initial if telemetry_callback is not None else None,
+            position_reset=position_reset,
         )
         result = engine.run(0.0, duration)
-    tat_ms = result.tat_ms
-    total_loop_time_s = result.total_loop_time_s
-    n_steps = len(tat_ms)
-
-    total_step_time_s = np.sum(tat_ms) / 1e3
-    simulated_time_s = n_steps * fmu_step
-    print("\nFMU doStep timing")
-    print(f"Simulation time : {simulated_time_s:.3f} s")
-    print(f"Steps           : {n_steps}")
-    print(f"Mean TAT        : {np.mean(tat_ms):.3f} ms")
-    print(f"Min TAT         : {np.min(tat_ms):.3f} ms")
-    print(f"Max TAT         : {np.max(tat_ms):.3f} ms")
-    print(f"Total doStep TAT: {total_step_time_s:.3f} s")
-    print(f"Step size       : {fmu_step * 1e3:.3f} ms")
-    print(f"RT factor       : {simulated_time_s / total_step_time_s:.3f}x")
-
-    print("\nSimulation loop timing")
-    print(f"Total wall time : {total_loop_time_s:.3f} s")
-    print(f"Mean iteration  : {total_loop_time_s * 1e3 / n_steps:.3f} ms")
-    print(f"RT factor       : {simulated_time_s / total_loop_time_s:.3f}x")
-
+    print_timing(result, fmu_step)
     return result

@@ -4,7 +4,7 @@ from time import monotonic, sleep
 import zmq
 
 from controllers import BaseController, VehicleCommand
-from simulator.simulation_engine import VehicleState
+from vehicle_state import VehicleState
 
 from .messages import decode_command, encode_state
 

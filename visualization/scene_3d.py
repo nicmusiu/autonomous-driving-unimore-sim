@@ -1,6 +1,8 @@
 """OpenGL track and vehicle view driven by the dashboard's telemetry refresh."""
 
+from colorsys import hsv_to_rgb
 from math import atan2, degrees, remainder, tau
+from random import uniform
 
 import numpy as np
 from PySide6.QtGui import QMatrix4x4, QVector3D
@@ -48,9 +50,32 @@ def _box_vertices(corners, bottom, top):
     return np.asarray([(x, y, z) for z in (bottom, top) for x, y in corners], dtype=np.float32)
 
 
+class _VehicleMeshInstance(GLMeshItem):
+    """Draw shared flat-shaded geometry with this item's transform and color."""
+
+    def __init__(self, source, parent, color):
+        self._source = source
+        super().__init__(parentItem=parent, meshdata=source.opts["meshdata"],
+                         color=color, smooth=False, shader=_VEHICLE_SHADER)
+        # GLMeshItem normally owns one upload per item. These buffers belong to
+        # the ego mesh and are shared within the same OpenGL view/context.
+        self.m_vbo_position = source.m_vbo_position
+        self.m_vbo_normal = source.m_vbo_normal
+
+    def parseMeshData(self):
+        source = self._source
+        if dirty := source.parseMeshData():
+            # The first opponent may be drawn before the ego mesh is visible.
+            source.upload_vertex_buffers(dirty)
+        self.vertexes = source.vertexes
+        self.normals = source.normals
+        return 0
+
+
 class Scene3D(GLViewWidget):
     def __init__(self, track, walls, model, vehicle_height, *, show_collision_box=False,
-                 mesh_path=None, mesh_wheelbase=None, mesh_front_axle_x=None, mesh_ground_offset=None):
+                 mesh_path=None, mesh_wheelbase=None, mesh_front_axle_x=None, mesh_ground_offset=None,
+                 opponent_corners=()):
         super().__init__()
         self.setBackgroundColor("#151e2b")
         self._overview_center = QVector3D()
@@ -71,6 +96,9 @@ class Scene3D(GLViewWidget):
         if walls is not None and walls.polygons:
             vertices = np.concatenate([_box_vertices(box, 0, 1)[list(_BOX_EDGES)] for box in walls.polygons])
             self.addItem(GLLinePlotItem(pos=vertices, mode="lines", color=(0.52, 0.54, 0.57, 1)))
+        self._opponents = {}
+        self._opponent_edges = (_box_vertices(opponent_corners, 0, vehicle_height)[list(_BOX_EDGES)]
+                                if show_collision_box and opponent_corners else None)
         self._trajectory = GLLinePlotItem(pos=np.empty((0, 3), dtype=np.float32), mode="lines",
                                           color=glColor("#63c9f1"), width=2, antialias=True)
         self.addItem(self._trajectory)
@@ -84,19 +112,22 @@ class Scene3D(GLViewWidget):
             axle_center_y = (points.front_axle[1] + points.rear_axle[1]) / 2 - points.center_of_mass[1]
             ground_z = points.chassis_origin[2] - points.center_of_mass[2]
 
+        mesh_ground_z = ground_z if mesh_ground_offset is None else -mesh_ground_offset
         vertices, groups = load_vehicle_mesh(
             DEFAULT_MESH if mesh_path is None else mesh_path,
             wheelbase if mesh_wheelbase is None else mesh_wheelbase,
             front_axle_x if mesh_front_axle_x is None else mesh_front_axle_x,
             axle_center_y,
-            ground_z if mesh_ground_offset is None else -mesh_ground_offset,
+            mesh_ground_z,
         )
         self._vehicle = GLGraphicsItem()
-        mesh_items = {}
+        self._vehicle_mesh = {}
         for name, faces in groups.items():
             color = glColor("#f56b24" if name in BODY_GROUPS else "#252525")
-            mesh_items[name] = GLMeshItem(parentItem=self._vehicle, vertexes=vertices, faces=faces,
-                                          color=color, smooth=False, shader=_VEHICLE_SHADER)
+            self._vehicle_mesh[name] = GLMeshItem(
+                parentItem=self._vehicle, vertexes=vertices, faces=faces,
+                color=color, smooth=False, shader=_VEHICLE_SHADER,
+            )
 
         self._wheels = []
         self._wheel_spin = [0.0] * 4
@@ -112,8 +143,10 @@ class Scene3D(GLViewWidget):
                 track_width = model.geometry.front_track if front else model.geometry.rear_track
                 side = 1 if index % 2 == 0 else -1
                 mount.setY(axle[1] - model.reference_points.center_of_mass[1] + side * track_width / 2)
-            self._wheels.append((mesh_items[name], pivot, mount))
+            self._wheels.append((self._vehicle_mesh[name], pivot, mount))
         self._place_wheels({})
+        self._wheel_mounts = {name: self._vehicle_mesh[name].transform() for name in WHEEL_GROUPS}
+        self._opponent_com_height = -mesh_ground_z
 
         if show_collision_box and model is not None and (box := model.collision_box) is not None:
             dx, dy = box.offset_x, box.offset_y
@@ -127,6 +160,35 @@ class Scene3D(GLViewWidget):
         self._vehicle.hide()
         self._camera_mode = "overview"
         self.set_camera("overview")
+
+    def _create_opponent(self):
+        root = GLGraphicsItem()
+        mesh = GLGraphicsItem(parentItem=root)
+        mesh.translate(0, 0, self._opponent_com_height)
+        body_color = (*hsv_to_rgb(uniform(0.15, 0.96), 0.72, 0.95), 1.0)
+        for name, source in self._vehicle_mesh.items():
+            color = body_color if name in BODY_GROUPS else source.opts["color"]
+            part = _VehicleMeshInstance(source, mesh, color)
+            if name in self._wheel_mounts:
+                part.setTransform(self._wheel_mounts[name])
+        if self._opponent_edges is not None:
+            GLLinePlotItem(parentItem=root, pos=self._opponent_edges, mode="lines", color=glColor("#af99f1"))
+        self.addItem(root)
+        return root
+
+    def place_opponents(self, poses):
+        for index, (x, y, yaw) in poses.items():
+            item = self._opponents.get(index)
+            if item is None:
+                item = self._create_opponent()
+                self._opponents[index] = item
+            transform = QMatrix4x4()
+            transform.translate(x, y, 0)
+            transform.rotate(degrees(yaw), 0, 0, 1)
+            item.setTransform(transform)
+            item.show()
+        for index in self._opponents.keys() - poses.keys():
+            self._opponents[index].hide()
 
     def set_camera(self, mode):
         previous = self._camera_mode
@@ -148,13 +210,13 @@ class Scene3D(GLViewWidget):
         previous = self._last_wheel_sample
         time = sample.sim_time
         speeds = sample.wheel_angular_velocities
-        self._last_wheel_sample = time, speeds
+        self._last_wheel_sample = time, speeds, sample.reset_generation
         if previous is None:
             return
 
-        previous_time, previous_speeds = previous
+        previous_time, previous_speeds, previous_generation = previous
         dt = time - previous_time
-        if dt < 0:
+        if dt < 0 or previous_generation != sample.reset_generation:
             self._wheel_spin = [0.0] * 4
         elif dt > 0:
             for index, (before, after) in enumerate(zip(previous_speeds, speeds, strict=True)):

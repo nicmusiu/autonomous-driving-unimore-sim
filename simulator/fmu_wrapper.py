@@ -3,6 +3,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from fmpy import extract, read_model_description
+from fmpy.fmi1 import FMICallException
 from fmpy.fmi2 import FMU2Slave
 
 
@@ -12,6 +13,13 @@ _FMI_TYPES = {
     "Enumeration": ("Integer", int),
     "Boolean": ("Boolean", bool),
 }
+
+
+class InvalidFMUState(ValueError):
+    """The FMU returned invalid runtime kinematics."""
+
+
+FMU_RUNTIME_ERRORS = (FMICallException, InvalidFMUState)
 
 
 class FMUWrapper:
@@ -32,10 +40,11 @@ class FMUWrapper:
         self._time = None
         self._initial_parameters = dict(initial_parameters or {})
 
-    def initialize(self, start_time, stop_time):
+    def initialize(self, start_time, stop_time, *, parameters=None, input_overrides=None):
         if self._directory is not None:
             raise RuntimeError("Close the FMU before initializing it again")
 
+        parameters = self._initial_parameters if parameters is None else parameters
         for spec in self._inputs or ():
             variable, suffix, convert = self._variable_access(spec.name)
             if variable.causality != "input":
@@ -56,9 +65,10 @@ class FMUWrapper:
             fmu.instantiate()
             self._fmu = fmu
             fmu.setupExperiment(startTime=start_time, stopTime=stop_time)
-            self._set_initial_parameters()
+            self._set_initial_parameters(parameters)
             fmu.enterInitializationMode()
-            self._write_inputs({spec.name: spec.default for spec in self._inputs or ()})
+            self._write_inputs({**{spec.name: spec.default for spec in self._inputs or ()},
+                                **(input_overrides or {})})
             fmu.exitInitializationMode()
             self._time = start_time
             self._initialized = True
@@ -67,19 +77,20 @@ class FMUWrapper:
                 self.close()
             except Exception as cleanup_error:
                 error.add_note(f"FMU cleanup also failed: {cleanup_error}")
-            if self._initial_parameters and isinstance(error, Exception):
+            if parameters and isinstance(error, Exception):
                 raise RuntimeError(f"FMU initialization with configured parameters failed: {error}") from error
             raise
 
-    def _set_initial_parameters(self):
+    def reinitialize(self, start_time, stop_time, parameters, inputs, *, recovering=False):
+        """Replace the instance at the current communication point."""
+        self.close(terminate=not recovering)
+        self.initialize(start_time, stop_time, parameters=parameters, input_overrides=inputs)
+
+    def _set_initial_parameters(self, parameters):
         groups = {}
-        for name, value in self._initial_parameters.items():
+        for name, value in parameters.items():
             variable, suffix, convert = self._variable_access(name)
-            if (
-                variable.causality != "parameter"
-                or variable.variability not in ("fixed", "tunable")
-                or variable.initial not in (None, "exact", "approx")
-            ):
+            if not self.has_initial_parameter(name):
                 raise ValueError(f"FMU variable is not a writable initialization parameter: {name}")
             valid_type = type(value) is convert or (convert is float and type(value) is int)
             if not valid_type or (convert is float and not isfinite(value)):
@@ -126,6 +137,16 @@ class FMUWrapper:
     def has_variable(self, name):
         return name in self._variables
 
+    def has_initial_parameter(self, name):
+        variable = self._variables.get(name)
+        return (variable is not None and variable.causality == "parameter"
+                and variable.variability in ("fixed", "tunable")
+                and variable.initial in (None, "exact", "approx"))
+
+    def has_input(self, name):
+        variable = self._variables.get(name)
+        return variable is not None and variable.causality == "input"
+
     @property
     def time(self):
         """Current communication time in seconds, or None while inactive."""
@@ -144,10 +165,7 @@ class FMUWrapper:
 
     def get_output(self, variable_name):
         """Read a named FMU signal, including readable internal signals."""
-        self._require_initialized()
-        variable, suffix, convert = self._variable_access(variable_name)
-        value = getattr(self._fmu, f"get{suffix}")([variable.valueReference])[0]
-        return convert(value)
+        return self.get_outputs((variable_name,))[variable_name]
 
     def get_outputs(self, variable_names):
         """Return named signals in request order, using one read per FMI getter."""
@@ -174,7 +192,7 @@ class FMUWrapper:
             variable, suffix, convert = self._variable_access(name)
             self._output_access[name] = (variable.valueReference, suffix, convert)
 
-    def close(self):
+    def close(self, *, terminate=True):
         """Release the instance and remove its extraction directory."""
         fmu, self._fmu = self._fmu, None
         directory, self._directory = self._directory, None
@@ -183,7 +201,7 @@ class FMUWrapper:
         try:
             if fmu is not None:
                 try:
-                    if initialized:
+                    if initialized and terminate:
                         fmu.terminate()
                 finally:
                     fmu.freeInstance()

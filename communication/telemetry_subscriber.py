@@ -7,7 +7,7 @@ import zmq
 from .messages import TelemetrySample, decode_state, decode_telemetry
 
 if TYPE_CHECKING:
-    from simulator.simulation_engine import VehicleState
+    from vehicle_state import VehicleState
 
 
 class TelemetrySubscriber:

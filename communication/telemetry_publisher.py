@@ -1,6 +1,6 @@
 import zmq
 
-from simulator.simulation_engine import VehicleState
+from vehicle_state import VehicleState
 
 from .messages import encode_state
 

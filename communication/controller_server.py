@@ -12,6 +12,8 @@ class ControllerServer:
         if not endpoint.startswith("tcp://"):
             raise ValueError("Expected a tcp:// controller endpoint")
         self._controller = controller
+        self._reset_generation = None
+        self._last_time = None
         self._socket = zmq.Context.instance().socket(zmq.REP)
         try:
             self._socket.bind(endpoint)
@@ -24,6 +26,13 @@ class ControllerServer:
         payload = self._socket.recv()
         try:
             state = decode_state(payload)
+            if ((state.reset_generation is not None and state.reset_generation != self._reset_generation)
+                    or (self._last_time is not None and state.sim_time < self._last_time)):
+                reset = getattr(self._controller, "reset", None)
+                if reset is not None:
+                    reset()
+            self._reset_generation = state.reset_generation
+            self._last_time = state.sim_time
             command = self._controller.compute(state.sim_time, state)
             reply = encode_command(state.sim_time, command)
         except Exception as error:

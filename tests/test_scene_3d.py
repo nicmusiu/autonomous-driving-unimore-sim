@@ -4,7 +4,7 @@ from math import cos, pi, radians, remainder, sin
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -96,6 +96,56 @@ class Scene3DTests(TestCase):
         np.testing.assert_allclose(((outline.pos.max(axis=0) + outline.pos.min(axis=0)) / 2)[:2],
                                    [box.offset_x, box.offset_y])
 
+    def test_opponents_share_mesh_and_buffers_with_stable_colors_and_optional_outlines(self):
+        from pyqtgraph import glColor
+        from pyqtgraph.opengl import GLLinePlotItem
+        from PySide6.QtGui import QVector3D
+
+        from visualization.scene_3d import Scene3D
+        from visualization.vehicle_mesh import BODY_GROUPS, WHEEL_GROUPS
+
+        box = self.model.collision_box
+        corners = [(box.offset_x + sx * box.length / 2, box.offset_y + sy * box.width / 2)
+                   for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+        for show_box in (False, True):
+            with self.subTest(show_box=show_box):
+                scene = Scene3D(None, None, self.model, 1.2, mesh_path=self.mesh_path,
+                                mesh_ground_offset=.31, opponent_corners=corners, show_collision_box=show_box)
+                self.addCleanup(scene.close)
+                poses = {"0": (1, 2, 0), "1": (6, 3, pi / 2)}
+                with patch("visualization.scene_3d.uniform", side_effect=[.3, .65]) as random_hue:
+                    scene.place_opponents(poses)
+                    roots = tuple(scene._opponents.values())
+                    colors = []
+                    for root in roots:
+                        mesh = next(child for child in root.childItems() if not isinstance(child, GLLinePlotItem))
+                        outlines = [child for child in root.childItems() if isinstance(child, GLLinePlotItem)]
+                        self.assertEqual(len(outlines), int(show_box))
+                        if outlines:
+                            np.testing.assert_allclose(np.ptp(outlines[0].pos, axis=0), [box.length, box.width, 1.2])
+                        self.assertAlmostEqual(mesh.transform().map(QVector3D()).z(), .31)
+                        parts = tuple(mesh.childItems())
+                        for part, (name, ego) in zip(parts, scene._vehicle_mesh.items(), strict=True):
+                            self.assertIs(part.opts["meshdata"], ego.opts["meshdata"])
+                            self.assertIs(part.m_vbo_position, ego.m_vbo_position)
+                            self.assertIs(part.m_vbo_normal, ego.m_vbo_normal)
+                            if name in WHEEL_GROUPS:
+                                self.assertEqual(part.opts["color"], glColor("#252525"))
+                                self.assertEqual(part.transform(), ego.transform())
+                            elif name in BODY_GROUPS:
+                                self.assertEqual(ego.opts["color"], glColor("#f56b24"))
+                        body_colors = [part.opts["color"] for part, name in
+                                       zip(parts, scene._vehicle_mesh, strict=True) if name in BODY_GROUPS]
+                        self.assertEqual(body_colors[0], body_colors[1])
+                        colors.append(body_colors[0])
+                    self.assertNotEqual(*colors)
+                    scene.place_opponents({})
+                    self.assertFalse(any(root.visible() for root in roots))
+                    scene.place_opponents(poses)
+                    self.assertTrue(all(root.visible() for root in roots))
+                    self.assertEqual(tuple(scene._opponents.values()), roots)
+                    self.assertEqual(random_hue.call_count, 2)
+
     def test_wheel_animation_consumes_all_samples_and_resets(self):
         from PySide6.QtGui import QVector3D
         from visualization.dashboard import TelemetryDashboard
@@ -115,7 +165,7 @@ class Scene3DTests(TestCase):
         dashboard._timer.stop()
         self.addCleanup(dashboard.close)
         dashboard._refresh()
-        scene = dashboard._scene_3d
+        scene = dashboard._scene
         np.testing.assert_allclose(scene._wheel_spin, [pi / 2, -pi / 2, pi, 0])
         axes = [(0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)]
         for (item, pivot, mount), expected in zip(scene._wheels, axes, strict=True):
@@ -135,6 +185,168 @@ class Scene3DTests(TestCase):
         self.assertEqual(scene._wheel_spin, [0.0] * 4)
         for item, _, _ in scene._wheels:
             self.assertEqual(item.transform().mapVector(QVector3D(1, 0, 0)), QVector3D(1, 0, 0))
+
+    def test_position_reset_button_and_pose_history_in_both_viewports(self):
+        from communication.opponent_control import FMU_WAITING, RESET_ATTEMPT, RESET_FAILED
+        from visualization.dashboard import TelemetryDashboard
+        from visualization.telemetry_buffer import TelemetryBuffer
+
+        rotation = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+        base = self.sample(rotation)
+
+        def sample(time, position, attempt, generation=None, *, failed=False, waiting=False):
+            return replace(
+                base, sim_time=time, position_x=position, wheel_angular_velocities=(1,) * 4,
+                reset_generation=generation,
+                additional_signals={**base.additional_signals, RESET_ATTEMPT: attempt,
+                                    RESET_FAILED: failed, FMU_WAITING: waiting},
+            )
+
+        for mode in ("2D", "3D"):
+            with self.subTest(mode=mode):
+                subscriber = Mock()
+                client = Mock(send_reset=Mock(return_value=True))
+                dashboard = TelemetryDashboard(
+                    subscriber, TelemetryBuffer(), view_mode=mode, mesh_path=self.mesh_path,
+                    model=self.model, opponent_control=client,
+                )
+                dashboard._timer.stop()
+                self.addCleanup(dashboard.close)
+                scene = dashboard._scene
+                draw = Mock(wraps=scene._trajectory.setData if mode == "2D" else scene.set_trajectory)
+                if mode == "2D":
+                    scene._trajectory.setData = draw
+                else:
+                    scene.set_trajectory = draw
+
+                def refresh(*messages):
+                    subscriber.receive_sample.side_effect = [*messages, None]
+                    dashboard._refresh()
+
+                refresh(sample(0, 1, 0), sample(1, 2, 0, waiting=True))
+                button = dashboard._reset_position_button
+                self.assertTrue(button.isEnabled())
+                self.assertIn("FMU stopped", dashboard._reset_position_status.text())
+                if mode == "3D":
+                    self.assertEqual(scene._wheel_spin, [1.] * 4)
+                button.click()
+                client.send_reset.assert_called_once()
+                self.assertFalse(button.isEnabled())
+                refresh(sample(1, 2, 1, failed=True, waiting=True))
+                self.assertTrue(button.isEnabled())
+                self.assertIn("Reset failed", dashboard._reset_position_status.text())
+                button.click()
+                self.assertEqual(client.send_reset.call_count, 2)
+                refresh(sample(1, 100, 2, generation=1))
+                self.assertTrue(button.isEnabled())
+                self.assertEqual(dashboard._reset_position_status.text(), "")
+                if mode == "2D":
+                    self.assertEqual(draw.call_args.kwargs["connect"].tolist(), [True, True, False, False])
+                else:
+                    self.assertEqual(draw.call_args.args[1].tolist(), [True, True, False])
+                    self.assertEqual(scene._wheel_spin, [0.] * 4)
+                dashboard.close()
+
+    def test_opponent_checkbox_and_visibility_in_both_viewports(self):
+        from PySide6.QtGui import QVector3D
+        from time import monotonic, sleep
+
+        from communication.opponent_control import OpponentControl, OPPONENTS_ENABLED, opponent_pose_keys
+        from communication.telemetry_publisher import TelemetryPublisher
+        from communication.telemetry_subscriber import TelemetrySubscriber
+        from visualization.dashboard import TelemetryDashboard
+        from visualization.telemetry_buffer import TelemetryBuffer
+
+        sample = TelemetrySample(0, 0, 0, 1, (0,) * 4, position_x=0, position_y=0, yaw=0)
+        disabled = replace(sample, additional_signals={OPPONENTS_ENABLED: False})
+        initial_poses = ((12, 4, pi / 2), (25, -2, 0), (40, 8, pi))
+        later_poses = ((13, 5, pi), (28, -3, pi / 2), (45, 9, 0))
+
+        def enabled_sample(poses):
+            signals = {OPPONENTS_ENABLED: True}
+            for index, pose in enumerate(poses):
+                signals.update(zip(opponent_pose_keys(index), pose, strict=True))
+            return replace(sample, additional_signals=signals)
+
+        for mode in ("2D", "3D"):
+            with (self.subTest(mode=mode), OpponentControl("tcp://127.0.0.1:*", simulator=True) as server,
+                  OpponentControl(server.endpoint) as client,
+                  TelemetryPublisher("tcp://127.0.0.1:*") as publisher,
+                  TelemetrySubscriber(publisher.endpoint) as subscriber):
+                history = TelemetryBuffer(capacity=1)
+                dashboard = TelemetryDashboard(
+                    subscriber, history, model=self.model, view_mode=mode,
+                    mesh_path=self.mesh_path,
+                    opponent_control=client,
+                )
+                self.addCleanup(dashboard.close)
+                dashboard._timer.stop()
+                checkbox = dashboard._opponent_checkbox
+                def items():
+                    return (dashboard._scene._opponent_items if mode == "2D" else dashboard._scene._opponents).values()
+
+                def visible(item):
+                    return item.isVisible() if mode == "2D" else item.visible()
+
+                def check_poses(poses):
+                    self.assertEqual(len(items()), len(poses))
+                    for item, (x, y, yaw) in zip(items(), poses, strict=True):
+                        self.assertTrue(visible(item))
+                        transform = item.transform()
+                        if mode == "2D":
+                            self.assertEqual(transform.map(0, 0), (x, y))
+                            tip = transform.map(1, 0)
+                        else:
+                            self.assertEqual(transform.map(QVector3D()), QVector3D(x, y, 0))
+                            tip = transform.map(QVector3D(1, 0, 0)).toTuple()[:2]
+                        np.testing.assert_allclose(tip, (x + cos(yaw), y + sin(yaw)), atol=1e-6)
+
+                def refresh(message):
+                    time = 0 if history.latest is None else history.latest.sim_time + 1
+                    deadline = monotonic() + 1
+                    while monotonic() < deadline:
+                        publisher.publish(replace(message, sim_time=time))
+                        dashboard._refresh()
+                        if history.latest is not None and history.latest.sim_time == time:
+                            return
+                        sleep(.005)
+                    self.fail("Dashboard did not receive loopback telemetry")
+
+                def toggle(before, after):
+                    checkbox.click()
+                    self.assertFalse(checkbox.isEnabled())
+                    deadline = monotonic() + 1
+                    state = before
+                    while state is before and monotonic() < deadline:
+                        dashboard._refresh()
+                        state = server.receive(state)
+                        if state is before:
+                            sleep(.005)
+                    self.assertIs(state, after)
+
+                refresh(disabled)
+                self.assertTrue(checkbox.isEnabled())
+                self.assertFalse(any(map(visible, items())))
+                toggle(False, True)
+                refresh(enabled_sample(initial_poses))
+                self.assertTrue(checkbox.isChecked())
+                check_poses(initial_poses)
+                original_items = tuple(items())
+                partial = enabled_sample(initial_poses)
+                for key in opponent_pose_keys(1):
+                    del partial.additional_signals[key]
+                refresh(partial)
+                self.assertEqual(list(map(visible, items())), [True, False, True])
+                toggle(True, False)
+                refresh(disabled)
+                self.assertFalse(checkbox.isChecked())
+                self.assertFalse(any(map(visible, items())))
+                toggle(False, True)
+                refresh(enabled_sample(later_poses))
+                self.assertTrue(checkbox.isChecked())
+                self.assertEqual(tuple(items()), original_items)
+                check_poses(later_poses)
+                dashboard.close()
 
     def test_both_viewports_use_the_generated_wall_geometry(self):
         from PySide6.QtWidgets import QGraphicsPathItem
@@ -163,7 +375,7 @@ class Scene3DTests(TestCase):
                     dashboard._timer.stop()
                     self.addCleanup(dashboard.close)
                     if mode == "2D":
-                        outlines = [item.path() for item in dashboard._world_items
+                        outlines = [item.path() for item in dashboard._scene._world_items
                                     if isinstance(item, QGraphicsPathItem)]
                         self.assertEqual(len(outlines), int(left or right))
                         if walls is not None:
@@ -173,7 +385,7 @@ class Scene3DTests(TestCase):
                                     point = outlines[0].elementAt(index * 5 + corner)
                                     self.assertEqual((point.x, point.y), (x, y))
                     else:
-                        scene = dashboard._scene_3d
+                        scene = dashboard._scene
                         self.assertEqual(len(scene.items), 5 + int(left or right))
                         if walls is not None:
                             edges = scene.items[3].pos.reshape(-1, 24, 3)
@@ -237,7 +449,7 @@ class Scene3DTests(TestCase):
                 sample.additional_signals.pop(POSE_HEIGHT)
             history.append(replace(sample, sim_time=time), 0)
             dashboard._draw_pose(history.samples)
-            return dashboard._scene_3d._trajectory.pos
+            return dashboard._scene._trajectory.pos
 
         self.assertEqual(draw(0, (1, 2, 3)).shape, (0, 3))
         np.testing.assert_array_equal(draw(1, (2, 2, 4)), [(1, 2, 3), (2, 2, 4)])
@@ -246,7 +458,7 @@ class Scene3DTests(TestCase):
         np.testing.assert_array_equal(draw(2, (10, 8, 6), missing_z=True), [(8, 8, 2), (9, 8, 5)])
         np.testing.assert_array_equal(draw(3, (11, 8, 7)), [(8, 8, 2), (9, 8, 5)])
         dashboard._ego_button.click()
-        self.assertEqual(dashboard._scene_3d._camera_mode, "ego")
+        self.assertEqual(dashboard._scene._camera_mode, "ego")
         dashboard._reset_view_button.click()
         self.assertTrue(dashboard._overview_button.isChecked())
-        np.testing.assert_array_equal(dashboard._scene_3d._trajectory.pos, [(8, 8, 2), (9, 8, 5)])
+        np.testing.assert_array_equal(dashboard._scene._trajectory.pos, [(8, 8, 2), (9, 8, 5)])

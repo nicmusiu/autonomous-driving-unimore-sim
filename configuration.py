@@ -4,6 +4,7 @@ from dataclasses import dataclass, fields, replace
 from math import isclose, isfinite
 from pathlib import Path
 
+from collision_engine import ContactProperties
 from yaml_config import read_yaml
 
 
@@ -28,11 +29,13 @@ def _integer(name, value, maximum=None):
         raise ValueError(f"{name} must be a positive integer" + (f" up to {maximum}" if maximum else ""))
 
 
-def _endpoint(name, value):
+def _endpoint(name, value, *, connect=False):
     if isinstance(value, str) and value.startswith("tcp://") and not any(c.isspace() for c in value):
         host, separator, port = value[6:].rpartition(":")
         if host and separator and (port == "*" or (port.isascii() and port.isdecimal() and
                                                     len(port) <= 5 and int(port) <= 65535)):
+            if connect and (host in ("*", "0.0.0.0", "[::]") or port in ("*", "0")):
+                raise ValueError(f"{name} requires a concrete connect address and port")
             return
     raise ValueError(f"{name} must be a tcp://host:port endpoint")
 
@@ -152,10 +155,16 @@ class ControllerConfig:
 class TelemetryConfig:
     enabled: bool = False
     endpoint: str = "tcp://127.0.0.1:5556"
+    control_bind_endpoint: str | None = None
+    control_connect_endpoint: str | None = None
 
     def __post_init__(self):
         _boolean("telemetry.enabled", self.enabled)
         _endpoint("telemetry.endpoint", self.endpoint)
+        if self.control_bind_endpoint is not None:
+            _endpoint("telemetry.control_bind_endpoint", self.control_bind_endpoint)
+        if self.control_connect_endpoint is not None:
+            _endpoint("telemetry.control_connect_endpoint", self.control_connect_endpoint, connect=True)
 
 
 @dataclass(frozen=True)
@@ -186,6 +195,36 @@ class GUIConfig:
 
 
 @dataclass(frozen=True)
+class OpponentConfig:
+    name: str
+    initial_s: float
+    speed: float
+    lateral_offset: float
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("Opponent name must be a nonempty string")
+        _number("opponent.initial_s", self.initial_s)
+        _number("opponent.speed", self.speed, minimum=0)
+        _number("opponent.lateral_offset", self.lateral_offset)
+
+
+@dataclass(frozen=True)
+class OpponentsConfig:
+    enabled: bool = False
+    control_endpoint: str | None = None
+    vehicles: tuple[OpponentConfig, ...] = ()
+
+    def __post_init__(self):
+        _boolean("opponents.enabled", self.enabled)
+        if self.control_endpoint is not None:
+            _endpoint("opponents.control_endpoint", self.control_endpoint)
+        names = {vehicle.name for vehicle in self.vehicles}
+        if len(names) != len(self.vehicles):
+            raise ValueError("Opponent names must be unique")
+
+
+@dataclass(frozen=True)
 class CollisionConfig:
     enabled: bool = False
     stiffness: float = 1e6
@@ -194,15 +233,24 @@ class CollisionConfig:
     friction_coefficient: float = 0.0
     friction_velocity_epsilon: float = 0.1
     contact_height_offset: float = 0.0
+    opponents: OpponentsConfig = OpponentsConfig()
 
     def __post_init__(self):
         _boolean("collision.enabled", self.enabled)
-        _number("collision.stiffness", self.stiffness, minimum=0)
-        _number("collision.damping", self.damping, minimum=0)
         _number("collision.wall_thickness", self.wall_thickness, positive=True)
-        _number("collision.friction_coefficient", self.friction_coefficient, minimum=0)
-        _number("collision.friction_velocity_epsilon", self.friction_velocity_epsilon, positive=True)
-        _number("collision.contact_height_offset", self.contact_height_offset)
+        for name in ("stiffness", "damping", "friction_coefficient", "friction_velocity_epsilon",
+                     "contact_height_offset"):
+            if type(getattr(self, name)) not in (int, float):
+                raise ValueError(f"collision.{name} must be a finite number")
+        # Validate file settings with the same coefficient rules as the standalone solver.
+        ContactProperties(self.stiffness, self.damping, self.friction_coefficient,
+                          self.friction_velocity_epsilon, height_a=self.contact_height_offset)
+
+    @property
+    def contact_properties(self):
+        """Planar pair settings. The adapter applies height to the aggregate wrench."""
+        return ContactProperties(self.stiffness, self.damping, self.friction_coefficient,
+                                 self.friction_velocity_epsilon)
 
 
 @dataclass(frozen=True)
@@ -230,6 +278,16 @@ class Configuration:
     scenario: ScenarioConfig | None = None
     model: ModelConfig | None = None
     collision: CollisionConfig = CollisionConfig()
+    collision_file: Path | None = None
+
+    def runtime_bind_endpoint(self):
+        return self.telemetry.control_bind_endpoint or self.collision.opponents.control_endpoint
+
+    def runtime_connect_endpoint(self):
+        endpoint = self.telemetry.control_connect_endpoint or self.runtime_bind_endpoint()
+        if endpoint is not None:
+            _endpoint("telemetry.control_connect_endpoint", endpoint, connect=True)
+        return endpoint
 
     def validate_timing(self):
         step = self.simulation.fmu_step
@@ -250,6 +308,25 @@ def _resolve_path(base, name, value):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be a nonempty path string")
     return (base / value).resolve()
+
+
+def _load_collision(path):
+    if path is None:
+        return CollisionConfig()
+    values = _object(read_yaml(path), "collision", CollisionConfig)
+    opponents = _object(values.pop("opponents", {}), "opponents", OpponentsConfig)
+    vehicles = opponents.pop("vehicles", [])
+    if not isinstance(vehicles, list):
+        raise ValueError("opponents.vehicles must be a YAML list")
+    entries = []
+    for index, vehicle in enumerate(vehicles):
+        label = f"opponents.vehicles[{index}]"
+        entry = _object(vehicle, label, OpponentConfig)
+        missing = {field.name for field in fields(OpponentConfig)} - entry.keys()
+        if missing:
+            raise ValueError(f"{label}.{min(missing)} is required")
+        entries.append(OpponentConfig(**entry))
+    return CollisionConfig(**values, opponents=OpponentsConfig(**opponents, vehicles=tuple(entries)))
 
 
 def load_config(path=None, *, validate_timing=True):
@@ -297,13 +374,18 @@ def load_config(path=None, *, validate_timing=True):
         gui = _object(root.get("gui", {}), "gui", GUIConfig)
         if "mesh_path" in gui:
             gui["mesh_path"] = _resolve_path(base, "gui.mesh_path", gui["mesh_path"])
+        if "collision" in root:
+            raise ValueError("Move collision settings to the file specified by collision_file")
+        collision_file = (_resolve_path(base, "collision_file", root["collision_file"])
+                          if "collision_file" in root else None)
         config = Configuration(
             SimulationConfig(**simulation), pose, ControllerConfig(**controller),
             TelemetryConfig(**_object(root.get("telemetry", {}), "telemetry", TelemetryConfig)),
             GUIConfig(**gui),
             scenario,
             model,
-            CollisionConfig(**_object(root.get("collision", {}), "collision", CollisionConfig)),
+            _load_collision(collision_file),
+            collision_file,
         )
         if validate_timing:
             config.validate_timing()

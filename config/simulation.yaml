@@ -1,7 +1,7 @@
 # FMU archive, run duration [s] and acquisition configuration. Paths are relative to this file.
 simulation:
   fmu_path: ../a2rl_collisions_ports_v0.fmu
-  duration: 60.0
+  duration: 600.0
   real_time: true  # Pace the simulation against wall-clock time.
   logging_file: logging.yaml
 
@@ -40,24 +40,10 @@ controller:
 # Enable the optional ZeroMQ telemetry publisher.
 telemetry:
   enabled: true
+  control_bind_endpoint: tcp://127.0.0.1:5557
+  # Set control_connect_endpoint separately for a wildcard bind or remote GUI.
 
-collision:
-  enabled: true
-  contact_height_offset: -0.12  # [m] relative to vehicle CoM
-
-  # # wall
-  # stiffness: 1.0e+6
-  # damping: 1.2e+4
-  # wall_thickness: 0.5
-  # friction_coefficient: 0.6
-  # friction_velocity_epsilon: 0.1
-
-  # tires-wall
-  stiffness: 1.5e+5
-  damping: 2.0e+4
-  wall_thickness: 1.0
-  friction_coefficient: 1.2
-  friction_velocity_epsilon: 0.1
+collision_file: collision.yaml
 
 gui:
   view_mode: "3D"

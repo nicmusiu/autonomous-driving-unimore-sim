@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from controllers import VehicleCommand
-    from simulator.simulation_engine import VehicleState
+    from vehicle_state import VehicleState
 
 # Optional telemetry keys. The matrix is row-major and maps body vectors to world.
 POSE_HEIGHT = "pose.z"
@@ -60,6 +60,7 @@ class TelemetrySample:
     lateral_error: float | None = None
     heading_error: float | None = None
     additional_signals: dict[str, float | int | bool | None] | None = None
+    reset_generation: int | None = None
 
 
 def _encode(message):
@@ -86,6 +87,8 @@ def encode_state(state: VehicleState | TelemetrySample, *, additional_signals=No
         extras = additional_signals
     if extras:
         fields["additional_signals"] = extras
+    if fields.get("reset_generation") is None:
+        fields.pop("reset_generation", None)
     command = fields.pop("applied_command")
     for name in _FEEDBACK_FIELDS:
         if fields[name] is None or not isfinite(fields[name]):
@@ -110,6 +113,9 @@ def decode_telemetry(payload: bytes) -> TelemetrySample:
         if command.gear is not None and (type(command.gear) is not int or not -(2**31) <= command.gear < 2**31):
             raise ValueError("Expected a signed 32-bit integer command gear")
     state = TelemetrySample(**fields)
+    generation = state.reset_generation
+    if generation is not None and (type(generation) is not int or generation < 0):
+        raise ValueError("Expected a nonnegative ego reset generation")
     extras = state.additional_signals
     if extras is not None:
         if not isinstance(extras, dict):
@@ -131,12 +137,13 @@ def decode_telemetry(payload: bytes) -> TelemetrySample:
             for name in _FEEDBACK_FIELDS if (value := getattr(state, name)) is not None
         },
         applied_command=command,
+        reset_generation=generation,
         additional_signals=extras,
     )
 
 
 def decode_state(payload: bytes) -> VehicleState:
-    from simulator.simulation_engine import VehicleState
+    from vehicle_state import VehicleState
 
     fields = vars(decode_telemetry(payload)).copy()
     fields.pop("additional_signals")
