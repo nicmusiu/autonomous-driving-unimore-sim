@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="610" height="230" viewBox="0 0 610 230">
+<defs>
+<linearGradient id="orange" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#9c3015"/><stop offset=".12" stop-color="#f27636"/><stop offset=".33" stop-color="#e65a22"/><stop offset=".52" stop-color="#ff8a43"/><stop offset=".75" stop-color="#d74919"/><stop offset="1" stop-color="#7e2617"/></linearGradient>
+<linearGradient id="carbon" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#505256"/><stop offset=".18" stop-color="#292b2e"/><stop offset=".52" stop-color="#141619"/><stop offset=".85" stop-color="#333538"/><stop offset="1" stop-color="#17191b"/></linearGradient>
+<linearGradient id="rubber" x1="0%" y1="0%" x2="100%" y2="0%"><stop stop-color="#0c0d0e"/><stop offset=".17" stop-color="#242627"/><stop offset=".42" stop-color="#353638"/><stop offset=".8" stop-color="#222325"/><stop offset="1" stop-color="#090a0b"/></linearGradient>
+<linearGradient id="ridge" x2="0%" y2="100%"><stop stop-color="#ffb071"/><stop offset=".42" stop-color="#e85a25"/><stop offset="1" stop-color="#9b2e16"/></linearGradient>
+<pattern id="weave" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0H2V2H0ZM2 2H4V4H2Z" fill="#888" opacity=".10"/></pattern>
+<g id="susp" fill="none" stroke="#25272a" stroke-width="5" stroke-linecap="round"><path d="M140 91L112 32 190 90M140 139L112 198 190 140M420 99L470 30 495 100M420 131L470 200 495 130"/><path stroke-width="3" d="M154 90L123 32M154 140L123 198M460 98L481 30M460 132L481 200"/></g>
+<g id="rearTire"><rect width="69" height="54" rx="13" fill="url(#rubber)" stroke="#0d0e10" stroke-width="2"/><path d="M9 8H60M9 46H60M5 14Q2 27 5 40M64 14Q67 27 64 40" stroke="#434649" opacity=".55"/></g>
+<g id="frontTire"><rect width="65" height="45" rx="12" fill="url(#rubber)" stroke="#0d0e10" stroke-width="2"/><path d="M9 7H56M9 38H56M5 13Q2 22 5 32M60 13Q63 22 60 32" stroke="#434649" opacity=".55"/></g>
+</defs>
+<!-- Floor and diffuser -->
+<path d="M65 48L164 48 164 21 355 21Q382 21 390 30L372 67 402 94 402 136 372 163 390 200Q382 209 355 209H164V182H65Z" fill="url(#carbon)" stroke="#17191b" stroke-width="2"/>
+<use xlink:href="#susp"/>
+<use xlink:href="#rearTire" x="88" y="1"/><use xlink:href="#rearTire" x="88" y="175"/>
+<use xlink:href="#frontTire" x="452" y="2"/><use xlink:href="#frontTire" x="452" y="183"/>
+<path d="M164 24H350L377 31 364 57 350 66H180L164 48ZM164 206H350L377 199 364 173 350 164H180L164 182Z" fill="url(#weave)"/>
+<path d="M169 25H350M169 205H350" stroke="#777" stroke-width=".8" opacity=".6"/>
+<!-- Sidepods -->
+<path d="M149 93Q184 67 205 44Q240 23 301 29L344 40 359 70 385 94 385 136 359 160 344 190 301 201Q240 207 205 186Q184 163 149 137Z" fill="url(#orange)" stroke="#9e321a" stroke-width="1.5"/>
+<path d="M165 87L216 37 248 30 205 88 190 115 205 142 248 200 216 193 165 143 185 115Z" fill="#292b30"/>
+<path d="M332 33L355 39 378 78 359 87 330 65ZM332 197L355 191 378 152 359 143 330 165Z" fill="url(#carbon)"/>
+<path d="M173 88Q212 45 252 40Q302 31 332 47L350 70 325 64Q260 52 210 83Z" fill="url(#ridge)"/>
+<path d="M173 142Q212 185 252 190Q302 199 332 183L350 160 325 166Q260 178 210 147Z" fill="url(#ridge)"/>
+<path d="M209 84Q255 65 315 70M209 146Q255 165 315 160" fill="none" stroke="#772d20" stroke-width="1.1"/>
+<path d="M336 43L354 48 370 76 359 79Z M336 187L354 182 370 154 359 151Z" fill="url(#weave)"/>
+<!-- Rear wing -->
+<path d="M10 44H60L65 186H10Z" fill="url(#carbon)" stroke="#141619" stroke-width="2"/>
+<path d="M17 49H50V181H17Z" fill="url(#orange)"/>
+<path d="M7 43H65M7 187H65" stroke="#17191b" stroke-width="5"/>
+<path d="M52 49V181" stroke="#777" stroke-width="1"/>
+<text x="38" y="115" transform="rotate(-90 38 115)" fill="#f1f1f1" font-family="sans-serif" font-size="13" font-weight="bold" text-anchor="middle" letter-spacing="2">UNIMORE</text>
+<!-- Main monocoque and nose -->
+<path d="M49 103L150 94Q207 88 239 79L307 76Q342 77 370 91L430 96 540 98 582 94 607 115 582 136 540 132 430 134 370 139Q342 153 307 154L239 151Q207 142 150 136L49 127Z" fill="url(#orange)" stroke="#a7381b" stroke-width="1.5"/>
+<path d="M72 106L170 100 235 91 250 98 170 110 72 114Z" fill="#ff9a54" opacity=".6"/>
+<path d="M72 124L170 130 235 139 250 132 170 120 72 116Z" fill="#8f2516" opacity=".55"/>
+<path d="M65 115L158 105 221 94 245 99 224 115 245 131 221 136 158 125Z" fill="url(#ridge)"/>
+<path d="M392 100L523 104 550 115 523 126 392 130 410 115Z" fill="url(#ridge)"/>
+<!-- Autonomous cockpit enclosure -->
+<path d="M230 92L258 77 316 78 345 94 352 115 345 136 316 152 258 153 230 138 216 115Z" fill="url(#carbon)" stroke="#141619" stroke-width="2"/>
+<path d="M245 98L265 88H308L330 100V130L308 142H265L245 132Z" fill="url(#carbon)" stroke="#56595d"/>
+<path d="M230 92L258 77 316 78 345 94 352 115 345 136 316 152 258 153 230 138 216 115Z" fill="url(#weave)"/>
+<path d="M252 100L265 92H307L319 101M252 130L265 138H307L319 129" fill="none" stroke="#777b7e" opacity=".7"/>
+<rect x="250" y="106" width="17" height="18" rx="3" fill="#111315" stroke="#65686a"/><path d="M255 109V121M259 109V121M263 109V121" stroke="#44484b"/>
+<circle cx="313" cy="115" r="5" fill="#111719" stroke="#7c8285"/>
+<rect x="273" y="100" width="27" height="30" rx="5" fill="#16191b" stroke="#676b70"/>
+<circle cx="286.5" cy="115" r="8" fill="#242b30" stroke="#94999d" stroke-width="1.5"/>
+<rect x="322" y="108" width="12" height="14" rx="2" fill="#101416"/>
+<path d="M357 98L379 94 390 104 390 126 379 136 357 132Z" fill="#25282b"/>
+<!-- Front wing -->
+<path d="M532 9L580 9 591 88 607 115 591 142 580 221H532L538 152 551 132V98L538 78Z" fill="url(#orange)" stroke="#a33719" stroke-width="1.5"/>
+<path d="M532 9H583V24H534ZM534 206H583V221H532Z" fill="#22252a"/>
+<path d="M547 26L553 77 567 94M572 26L580 80 590 96M547 204L553 153 567 136M572 204L580 150 590 134" fill="none" stroke="#6e2d20" stroke-width="1.5"/>
+<path d="M408 99L527 102 542 115 527 128 408 131Z" fill="url(#ridge)"/>
+<path d="M534 25L545 78 558 94M534 205L545 152 558 136" fill="none" stroke="#ffb078" stroke-width="1.3" opacity=".7"/>
+<path d="M577 26L584 79 595 98M577 204L584 151 595 132" fill="none" stroke="#4a2520" stroke-width="1.2"/>
+<path d="M12 48H17V182H12ZM50 49H55V181H50Z" fill="url(#weave)"/>
+<path d="M19 51V179" stroke="#ffab70" opacity=".7"/>
+<g fill="#aeb0b1" opacity=".8"><circle cx="542" cy="30" r="1.2"/><circle cx="542" cy="200" r="1.2"/><circle cx="576" cy="30" r="1.2"/><circle cx="576" cy="200" r="1.2"/><circle cx="237" cy="99" r="1.2"/><circle cx="237" cy="131" r="1.2"/><circle cx="335" cy="99" r="1.2"/><circle cx="335" cy="131" r="1.2"/></g>
+<rect x="475" y="109" width="17" height="12" rx="2" fill="#292c30"/>
+<text x="448" y="119" font-family="sans-serif" font-weight="bold" font-size="12" fill="#fff" text-anchor="middle">UR</text>
+<g fill="#f3f3f3" font-family="sans-serif" font-weight="bold" font-size="10" text-anchor="middle"><text x="275" y="57">UNIMORE RACING</text><text x="275" y="180" transform="rotate(180 275 180)">UNIMORE RACING</text></g>
+<g fill="#25282b"><path d="M294 65l8 6-8 6h6l8-6-8-6zm12 0 8 6-8 6h6l8-6-8-6z"/><path d="M294 153l8 6-8 6h6l8-6-8-6zm12 0 8 6-8 6h6l8-6-8-6z"/></g>
+</svg>

@@ -220,9 +220,10 @@ class TrackVisualizationTests(TestCase):
             item = VehicleItem(model)
             self.assertTrue(item._svg.isValid())
             width = (model.geometry.front_track + model.geometry.rear_track) / 2
+            com_x, com_y, _ = model.reference_points.center_of_mass
             # The current artwork uses a nominal 150-pixel track span.
-            anchor = QPointF(380 - 1.4 * 280 / model.geometry.wheelbase, 104 - 0.05 * 150 / width)
-            for yaw, expected in ((0, (1.4, -0.05)), (pi / 2, (0.05, 1.4)), (-pi / 2, (-0.05, -1.4))):
+            anchor = QPointF(380 + com_x * 280 / model.geometry.wheelbase, 104 - com_y * 150 / width)
+            for yaw, expected in ((0, (-com_x, -com_y)), (pi / 2, (com_y, -com_x)), (-pi / 2, (-com_y, com_x))):
                 item.place(11, 23, yaw, QTransform())
                 front = item.mapToParent(QPointF(380, 104))
                 rear = item.mapToParent(QPointF(100, 104))
@@ -230,6 +231,6 @@ class TrackVisualizationTests(TestCase):
                 right = item.mapToParent(QPointF(380, 179))
                 self.assertAlmostEqual((front - rear).manhattanLength(), model.geometry.wheelbase)
                 self.assertAlmostEqual((left - right).manhattanLength(), width)
-                np.testing.assert_allclose((front.x() - 11, front.y() - 23), expected)
+                np.testing.assert_allclose((front.x() - 11, front.y() - 23), expected, atol=1e-12)
                 np.testing.assert_allclose(item.mapToParent(anchor).toTuple(), (11, 23))
             app.processEvents()

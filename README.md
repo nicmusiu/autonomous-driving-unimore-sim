@@ -29,6 +29,7 @@ Edit [config/simulation.yaml](config/simulation.yaml) to select a run. Relative 
 | `controller` | `mode` (`local` or `remote`), `period` in seconds, `endpoint`, `startup_timeout` in seconds (default 30), `connection_timeout_ms`, `response_timeout_ms`, and separate `lateral` and `longitudinal` settings |
 | `controller.lateral` | `type: pure_pursuit` and `lookahead_distance` in meters |
 | `controller.longitudinal` | `type: proportional`, `target_speed` in m/s, `kp_throttle` and `kp_brake` |
+| `controller.gear_controller` | `enabled`, `n_gears`, RPM thresholds `rpm_up` and `rpm_down`, and `min_shift_time` in simulation seconds |
 | `telemetry` | `enabled`, `endpoint` |
 | `gui` | `refresh_rate` in Hz, `history_size` in received samples |
 

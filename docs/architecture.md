@@ -10,7 +10,9 @@
 
 ## Extending controllers
 
-A lateral controller implements `compute(sim_time, vehicle_state)` and returns a steering-wheel angle in radians or `None` if no valid target exists. A longitudinal controller implements `compute(vx)`, where `vx` is in m/s, and returns normalized `(throttle, brake)`. The combined controller emits a zero command when lateral returns `None`. A valid zero-angle result still uses longitudinal control.
+A lateral controller implements `compute(sim_time, vehicle_state)` and returns a steering-wheel angle in radians or `None` if no valid target exists. A longitudinal controller implements `compute(vx)`, where `vx` is in m/s, and returns normalized `(throttle, brake)`. The combined controller sets steering and both pedals to zero when lateral returns `None`. A valid zero-angle result still uses longitudinal control.
+
+The optional `controller.gear_controller` selects first gear on its first update and after a reset. It converts engine speed from rad/s to RPM and requests one gear above the reported gear when RPM exceeds `rpm_up`, or one gear below when RPM falls below `rpm_down`. It holds each request between shifts and measures `min_shift_time` against simulation time between requests. The gear command is independent of pedal control. Models with a gear command binding apply it to the FMU. The controller omits gear when the strategy is disabled, which is the default when the section is absent.
 
 To add an implementation, give it a YAML type under `controller.lateral` or `controller.longitudinal`, add its settings and validation in `configuration.py`, and add a construction branch for that type in `make_controller()`. The same factory serves both local and remote execution. A future integrated controller can implement `BaseController.compute(sim_time, vehicle_state)` and return the full `VehicleCommand` directly from a factory branch.
 

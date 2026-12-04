@@ -14,7 +14,7 @@ class VehicleItem(QGraphicsItem):
 
     def __init__(self, model: ModelData | None):
         super().__init__()
-        asset = files("visualization").joinpath("assets", "vehicle.svg")
+        asset = files("visualization").joinpath("assets", "eav24_v2.svg")
         self._svg = QSvgRenderer(QByteArray(asset.read_bytes()))
         self._bounds = QRectF(self._svg.viewBox())
         geometry = model.geometry if model else None
@@ -22,10 +22,10 @@ class VehicleItem(QGraphicsItem):
         com = model.reference_points.center_of_mass if model else (-1.3, 0, 0)
         # The drawing locates axle centers at x=100/380 and wheels at y=44/164.
         # Without a model, use nominal dimensions for the illustrative car.
-        sx = (geometry.wheelbase if geometry else 2.6) / 280
-        sy = ((geometry.front_track + geometry.rear_track) / 2 if geometry else 1.5) / 150
+        sx = (geometry.wheelbase if geometry else 3.115) / 362.0
+        sy = ((geometry.front_track + geometry.rear_track) / 2 if geometry else 1.65) / 177.5
         self._drawing = QTransform()
-        self._drawing.translate((front[0] - com[0]) - 380 * sx, (front[1] - com[1]) + 104 * sy)
+        self._drawing.translate((front[0] - com[0]) - 484.5 * sx, (front[1] - com[1]) + 115.0 * sy)
         self._drawing.scale(sx, -sy)
         self.setZValue(10)
         self.hide()

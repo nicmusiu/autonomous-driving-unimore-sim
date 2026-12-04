@@ -107,6 +107,25 @@ class PurePursuitConfig:
 
 
 @dataclass(frozen=True)
+class GearControllerConfig:
+    enabled: bool = False
+    n_gears: int = 6
+    rpm_up: float = 5000
+    rpm_down: float = 2000
+    min_shift_time: float = 0.5
+
+    def __post_init__(self):
+        prefix = "controller.gear_controller"
+        _boolean(f"{prefix}.enabled", self.enabled)
+        _integer(f"{prefix}.n_gears", self.n_gears, 2**31 - 1)
+        _number(f"{prefix}.rpm_up", self.rpm_up, positive=True)
+        _number(f"{prefix}.rpm_down", self.rpm_down, minimum=0)
+        _number(f"{prefix}.min_shift_time", self.min_shift_time, minimum=0)
+        if self.rpm_down >= self.rpm_up:
+            raise ValueError(f"{prefix}.rpm_down must be below rpm_up")
+
+
+@dataclass(frozen=True)
 class ControllerConfig:
     mode: str = "remote"
     period: float = 0.020
@@ -117,6 +136,7 @@ class ControllerConfig:
     longitudinal: ProportionalSpeedConfig = ProportionalSpeedConfig()
 
     startup_timeout: float = 30.0
+    gear_controller: GearControllerConfig = GearControllerConfig()
 
     def __post_init__(self):
         if self.mode not in ("local", "remote"):
@@ -209,7 +229,11 @@ def load_config(path=None, *, validate_timing=True):
             if name in simulation:
                 simulation[name] = _resolve_path(base, f"simulation.{name}", simulation[name])
         controller = _object(root.get("controller", {}), "controller", ControllerConfig)
-        for name, schema in (("lateral", PurePursuitConfig), ("longitudinal", ProportionalSpeedConfig)):
+        for name, schema in (
+            ("lateral", PurePursuitConfig),
+            ("longitudinal", ProportionalSpeedConfig),
+            ("gear_controller", GearControllerConfig),
+        ):
             if name in controller:
                 controller[name] = schema(**_object(controller[name], f"controller.{name}", schema))
         pose = root.get("initial_pose")
