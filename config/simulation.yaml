@@ -15,7 +15,7 @@ scenario:
 
 # Static vehicle parameters in SI units.
 model:
-  model_file: models/SportsCarUnimore/model.yaml
+  model_file: models/example/model.yaml
 
 # Execution mode and control tuning. Lookahead is in m and target speed in m/s.
 controller:
