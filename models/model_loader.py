@@ -5,7 +5,7 @@ from pathlib import Path
 from yaml_config import read_yaml
 
 from .model import (
-    CollisionBox, FMUInput, MassProperties, ModelData, ReferencePoints, SteeringParameters, TireParameters,
+    CRGCalibration, CollisionBox, FMUInput, MassProperties, ModelData, ReferencePoints, SteeringParameters, TireParameters,
     VehicleGeometry,
 )
 
@@ -105,11 +105,33 @@ def _fmu_inputs(data):
     return tuple(inputs.values())
 
 
+def _crg_calibration(data):
+    if data is None:
+        return None
+    values = dict(_object(data, CRGCalibration, "crg_calibration"))
+    names = values["parameters"]
+    keys = {"s", "w", "yaw", "height", "pitch", "roll", "velocity", "gear"}
+    if (not isinstance(names, dict) or names.keys() != keys
+            or not all(isinstance(v, str) and v.strip() for v in names.values())
+            or len(set(names.values())) != len(keys)):
+        raise ValueError(f"crg_calibration.parameters requires distinct FMU names for {sorted(keys)}")
+    if not isinstance(values["fmu_road"], str) or not values["fmu_road"].strip():
+        raise ValueError("crg_calibration.fmu_road requires the FMU's road filename")
+    for key in ("mass", "com_x", "front_contact_offset", "rear_contact_offset"):
+        values[key] = _number(values[key], f"crg_calibration.{key}")
+    for key in ("front_hub", "rear_hub"):
+        values[key] = _point(values[key], f"crg_calibration.{key}")
+    if (values["mass"] <= 0 or min(values["front_hub"][1], values["rear_hub"][1]) <= 0
+            or not values["rear_hub"][0] < values["com_x"] < values["front_hub"][0]):
+        raise ValueError("Invalid crg_calibration mass, hub positions or CoM")
+    return CRGCalibration(**values)
+
+
 def load_model(path) -> ModelData:
     """Load a vehicle model YAML file without changing the supplied parameters."""
     path = Path(path)
     try:
-        data = _object(read_yaml(path), ModelData, "model", optional=("fmu_inputs", "collision_box"))
+        data = _object(read_yaml(path), ModelData, "model", optional=("fmu_inputs", "collision_box", "crg_calibration"))
         name = data["name"]
         if not isinstance(name, str) or not name.strip():
             raise ValueError("model.name must be a nonempty string")
@@ -136,6 +158,7 @@ def load_model(path) -> ModelData:
         if box is not None:
             box = _numbers(box, CollisionBox, "collision_box", signed=("offset_x", "offset_y"),
                            optional=("offset_x", "offset_y"))
-        return ModelData(name, geometry, mass, points, steering, tires, inputs, box)
+        return ModelData(name, geometry, mass, points, steering, tires, inputs, box,
+                         _crg_calibration(data.get("crg_calibration")))
     except (OSError, ValueError) as error:
         raise ValueError(f"Invalid vehicle model {path}: {error}") from error

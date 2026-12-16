@@ -16,6 +16,10 @@ python -m pip install -e ".[dev]"
 python -m pip install -e ".[gui]"
 ```
 
+## Prepare OpenCRG for the Yas North example
+
+The example uses the external road and tire files read by the A2RL export. Build the [OpenCRG bridge](docs/crg-initialization.md#setup) before starting the simulator. For a flat-road FMU, omit `model.crg`. Flat-road runs need no bridge.
+
 ## Configure
 
 Edit [config/simulation.yaml](config/simulation.yaml) to select a run. Relative paths resolve from the YAML file's directory. Explicit CLI options override the YAML settings.
@@ -23,15 +27,17 @@ Edit [config/simulation.yaml](config/simulation.yaml) to select a run. Relative 
 | Section | Settings |
 | --- | --- |
 | `simulation` | `fmu_path`, `duration` in seconds, `real_time`, `csv`, `logging_file` |
-| `initial_pose` | Omit or use `null` for FMU defaults. Use `x`, `y` in meters and `yaw` in radians for an explicit pose. Use `reference_index` for a zero-based track point with yaw. |
+| `initial_pose` | For flat roads, omit or use `null` for FMU defaults. Use `x`, `y` in meters and `yaw` in radians for an explicit pose. Use `reference_index` for a zero-based track point with yaw. |
 | `scenario` | `track_file` and optional `yaw_unit` (`rad` or `deg`) |
-| `model` | `model_file` with static vehicle parameters and optional FMI input definitions |
+| `model` | `model_file` with vehicle parameters and optional FMI input definitions. Optional `crg` enables [road-relative initialization](docs/crg-initialization.md). |
 | `controller` | `mode` (`local` or `remote`), `period` in seconds, `endpoint`, `startup_timeout` in seconds (default 30), `connection_timeout_ms`, `response_timeout_ms`, and separate `lateral` and `longitudinal` settings |
 | `controller.lateral` | `type: pure_pursuit` and `lookahead_distance` in meters |
 | `controller.longitudinal` | `type: proportional`, `target_speed` in m/s, `kp_throttle` and `kp_brake` |
 | `controller.gear_controller` | `enabled`, `n_gears`, RPM thresholds `rpm_up` and `rpm_down`, and `min_shift_time` in simulation seconds |
 | `collision_file` | Path to [config/collision.yaml](config/collision.yaml), which defines wall and opponent collision settings. |
-| `gui.view_mode` | `"2D"` (default) or `"3D"`. The 3D view uses the local `assets/vehicles/F1_Car.obj` mesh. Ego and opponents share this mesh. Set `gui.show_collision_box` to display collision outlines and `gui.vehicle_height` to set their height in meters. |
+| `gui.road_color` | [3D CRG surface](docs/crg-visualization.md) with `standard`, `absolute`, `relative` or `residual` coloring. Select `none` to show the projected lines and walls without the road mesh. Residual mode highlights local height differences on a linear white–grey–black scale (default ±30 mm). Default mesh spacing is 0.60 m along the road and 0.10 m across it. |
+| `gui.road_wireframe` | Overlay dark triangle edges on a visible CRG surface. Defaults to `false` and has no effect with `road_color: none`. |
+| `gui.view_mode` | `"2D"` (default) or `"3D"`. The 3D view uses the local `assets/vehicles/superformula_a2rl_v2.obj` mesh with its companion MTL and diffuse textures. Ego and opponents share this mesh. Set `gui.show_collision_box` to display collision outlines and `gui.vehicle_height` to set their height in meters. |
 | `telemetry` | `enabled`, `endpoint`, optional `control_bind_endpoint` and `control_connect_endpoint` |
 | `gui` | `refresh_rate` in Hz, `history_size` in received samples |
 

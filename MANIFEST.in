@@ -1,1 +1,2 @@
 include config/simulation.yaml config/logging.yaml config/collision.yaml config/models/example/model.yaml
+include prototypes/crg/grid.c docs/crg-initialization.md docs/crg-visualization.md

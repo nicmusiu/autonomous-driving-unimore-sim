@@ -462,3 +462,94 @@ class Scene3DTests(TestCase):
         dashboard._reset_view_button.click()
         self.assertTrue(dashboard._overview_button.isChecked())
         np.testing.assert_array_equal(dashboard._scene._trajectory.pos, [(8, 8, 2), (9, 8, 5)])
+
+    def test_hidden_crg_keeps_projection_and_camera_without_surface(self):
+        from visualization.scene_3d import Scene3D
+
+        road = Mock()
+        xy = np.array([0., 1.])
+        track = Mock(x=xy, y=xy, x_left=xy, y_left=xy, x_right=xy, y_right=xy)
+        walls = Mock(polygons=[np.zeros((4, 2))])
+        points = np.array([[0., 0., 8.], [1., 1., 9.]])
+        with (patch("visualization.scene_3d.sample_surface") as build,
+              patch("visualization.scene_3d.overview_bounds", return_value=points),
+              patch("visualization.scene_3d.line_segments", return_value=points) as lines,
+              patch("visualization.scene_3d.wall_segments", return_value=points) as boxes):
+            scene = Scene3D(track, walls, self.model, 1.2, mesh_path=self.mesh_path,
+                            road=road, road_color="none", road_wireframe=True)
+            self.addCleanup(scene.close)
+            build.assert_not_called()
+            self.assertIsNone(scene._surface)
+            self.assertEqual(lines.call_count, 3)
+            self.assertTrue(all(c.args[0] is road for c in lines.call_args_list))
+            boxes.assert_called_once()
+            self.assertIs(boxes.call_args.args[0], road)
+            self.assertEqual(scene.opts["center"].z(), 8.5)
+            scene.set_camera("ego")
+            scene.place_vehicle(self.sample(((1, 0, 0), (0, 1, 0), (0, 0, 1)), position=(1, 1, 8.45)))
+            self.assertAlmostEqual(scene.opts["center"].z(), 8.45, places=5)
+
+    def test_wireframe_reuses_fill_buffers_and_restores_state(self):
+        from visualization.road_item import RoadItem
+        from visualization.road_surface import mesh
+        from unittest.mock import MagicMock
+
+        u, v = np.mgrid[:3, :3]
+        p = np.stack((u, v, u * .04 + v * .06), axis=2)
+        data = mesh(p, np.arange(3), np.arange(3), False,
+                    reference_z=p[:, 1, 2], residual_sigmas=(1, 1))
+        for mode in ("standard", "absolute", "relative", "residual"):
+            item = RoadItem(data, mode, wireframe=True)
+            item.parseMeshData()
+            with (patch("visualization.road_item.GL") as gl,
+                  patch("visualization.road_item.QOpenGLContext"),
+                  patch("visualization.road_item.shaders.getShaderProgram", return_value=MagicMock()),
+                  patch("visualization.road_item.GLMeshItem.paint") as fill,
+                  patch.object(item, "mvpMatrix"),
+                  patch.object(item, "m_vbo_position") as positions,
+                  patch.object(item, "m_ibo_faces") as faces,
+                  patch.object(item, "upload_vertex_buffers") as upload):
+                item.initializeGL()
+                item.paint()
+                fill.assert_called_once()
+                positions.bind.assert_called_once()
+                faces.bind.assert_called_once()
+                gl.glDrawElements.assert_called_once_with(gl.GL_TRIANGLES, data["faces"].size,
+                                                         gl.GL_UNSIGNED_INT, None)
+                gl.glPolygonMode.assert_called_with(gl.GL_FRONT_AND_BACK, gl.GL_FILL)
+                gl.glDepthMask.assert_called_with(True)
+                upload.assert_not_called()
+
+    def test_crg_scene_uses_absolute_pose_and_one_static_surface(self):
+        from PySide6.QtGui import QVector3D
+        from visualization.scene_3d import Scene3D
+        from visualization.road_surface import mesh
+
+        u, v = np.mgrid[:3, :3]
+        p = np.stack((u, v, 8.0 + u * .04 + v * .06), axis=2)
+        data = mesh(p, np.arange(3), np.arange(3), False, reference_z=p[:, 1, 2])
+        road = Mock()
+        road.frame.return_value = (1, 0, 8.1, 0, .04, .06, np.array([-.04, -.06, 1.]) / np.sqrt(1.0052))
+        with patch("visualization.scene_3d.sample_surface", return_value=data) as build:
+            scene = Scene3D(None, None, self.model, 1.2, mesh_path=self.mesh_path, road=road,
+                            road_color="relative", mesh_com_z=.294)
+            self.addCleanup(scene.close)
+            self.assertAlmostEqual(scene.opts["center"].z(), 8.1, places=5)
+            self.assertAlmostEqual(scene._wheels[0][2].z(), self.model.crg_calibration.front_hub[2] - .294)
+            self.assertAlmostEqual(scene._wheels[2][2].z(), self.model.crg_calibration.rear_hub[2] - .294)
+            scene.set_camera("ego")
+            sample = self.sample(((1, 0, 0), (0, 1, 0), (0, 0, 1)), position=(1, 1, 8.45))
+            for generation in (0, 0, 1):
+                scene.place_vehicle(replace(sample, reset_generation=generation))
+                self.assertEqual(scene._vehicle.transform().map(QVector3D()), QVector3D(1, 1, 8.45))
+                self.assertEqual(scene.opts["center"], QVector3D(1, 1, 8.45))
+            build.assert_called_once_with(road, .60, .10, relative=True, residual_scales=None)
+            road.frame.assert_not_called()
+            scene.place_opponents({0: (1, 1, 0)})
+            root = scene._opponents[0]
+            self.assertEqual(root.transform().map(QVector3D()), QVector3D(1, 1, 8.1))
+            np.testing.assert_allclose(root.transform().mapVector(QVector3D(0, 0, 1)).toTuple(),
+                                       road.frame.return_value[-1], atol=1e-6)
+            road.frame.side_effect = ValueError("outside")
+            scene.place_opponents({0: (1, 99, 0)})
+            self.assertFalse(root.visible())

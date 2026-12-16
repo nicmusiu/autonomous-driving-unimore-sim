@@ -179,6 +179,14 @@ class GUIConfig:
     mesh_wheelbase: float | None = None
     mesh_front_axle_x: float | None = None
     mesh_ground_offset: float | None = None
+    mesh_com_z: float | None = None
+    road_color: str = "standard"
+    road_wireframe: bool = False
+    road_spacing_u: float = 0.60
+    road_spacing_v: float = 0.10
+    residual_sigma_u: float = 1.5
+    residual_sigma_v: float = 0.40
+    residual_range_mm: float = 30.0
 
     def __post_init__(self):
         # Qt timers accept signed 32-bit milliseconds with a minimum interval of 1 ms.
@@ -189,6 +197,15 @@ class GUIConfig:
         if self.view_mode not in ("2D", "3D"):
             raise ValueError('gui.view_mode must be "2D" or "3D"')
         _number("gui.vehicle_height", self.vehicle_height, positive=True)
+        _boolean("gui.road_wireframe", self.road_wireframe)
+        if self.road_color not in ("none", "standard", "absolute", "relative", "residual"):
+            raise ValueError("gui.road_color must be none, standard, absolute, relative or residual")
+        _number("gui.road_spacing_u", self.road_spacing_u, positive=True)
+        _number("gui.road_spacing_v", self.road_spacing_v, positive=True)
+        for name in ("residual_sigma_u", "residual_sigma_v", "residual_range_mm"):
+            _number(f"gui.{name}", getattr(self, name), positive=True)
+        if self.mesh_com_z is not None:
+            _number("gui.mesh_com_z", self.mesh_com_z)
         for name in ("mesh_wheelbase", "mesh_front_axle_x", "mesh_ground_offset"):
             if (value := getattr(self, name)) is not None:
                 _number(f"gui.{name}", value, positive=name != "mesh_front_axle_x")
@@ -264,8 +281,16 @@ class ScenarioConfig:
 
 
 @dataclass(frozen=True)
+class CRGConfig:
+    road_file: Path
+    library: Path
+    tire_directory: Path
+
+
+@dataclass(frozen=True)
 class ModelConfig:
     model_file: Path
+    crg: CRGConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -370,7 +395,17 @@ def load_config(path=None, *, validate_timing=True):
             values = _object(model, "model", ModelConfig)
             if "model_file" not in values:
                 raise ValueError("model.model_file is required")
-            model = ModelConfig(_resolve_path(base, "model.model_file", values["model_file"]))
+            crg = values.get("crg")
+            if crg is not None:
+                paths = _object(crg, "model.crg", CRGConfig)
+                for field in fields(CRGConfig):
+                    if field.name not in paths:
+                        raise ValueError(f"model.crg.{field.name} is required")
+                    paths[field.name] = _resolve_path(base, f"model.crg.{field.name}", paths[field.name])
+                crg = CRGConfig(**paths)
+                if pose is None:
+                    raise ValueError("model.crg requires initial_pose")
+            model = ModelConfig(_resolve_path(base, "model.model_file", values["model_file"]), crg)
         gui = _object(root.get("gui", {}), "gui", GUIConfig)
         if "mesh_path" in gui:
             gui["mesh_path"] = _resolve_path(base, "gui.mesh_path", gui["mesh_path"])

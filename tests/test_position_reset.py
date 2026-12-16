@@ -11,7 +11,7 @@ from fmpy.fmi1 import FMICallException
 
 from communication.messages import decode_telemetry, encode_state
 from communication.opponent_control import FMU_WAITING, RESET_ATTEMPT, RESET_FAILED, opponent_pose_keys
-from configuration import CollisionConfig, GearControllerConfig, OpponentConfig, OpponentsConfig
+from configuration import CollisionConfig, GearControllerConfig, OpponentConfig, OpponentsConfig, PlanarPose
 from controllers.factory import CombinedController
 from controllers.longitudinal import AutomaticGearController
 from models.model import CollisionBox, FMUInput
@@ -69,7 +69,7 @@ class PositionResetTests(TestCase):
         self.assertEqual([call.args[1].reset_generation for call in controller.compute.call_args_list],
                          [None, None, 1, 1, 2])
 
-    def simulate(self, pose, requests, *, fail=False, opponents=()):
+    def simulate(self, pose, requests, *, fail=False, opponents=(), crg=None):
         track = reference([(0, 0), (100, 0)])
         box = CollisionBox(4, 2)
         collision = CollisionConfig(
@@ -79,6 +79,11 @@ class PositionResetTests(TestCase):
             *(FMUInput(name, "Real", 7) for name in vehicle_run.COLLISION_PORTS),
             FMUInput("gear", "Integer", 3, "gear"),
         ))
+        if crg is not None:
+            model.crg_calibration = SimpleNamespace(parameters={
+                "s": "vehicle.s_start", "w": "vehicle.w_start", "yaw": "vehicle.motion.yaw_start",
+                "height": "h", "pitch": "p", "roll": "r", "velocity": "v", "gear": "g",
+            })
         fmu = Mock()
         lateral = Mock(compute=Mock(return_value=0.0))
         longitudinal = Mock(compute=Mock(return_value=(0.0, 0.0)))
@@ -120,6 +125,7 @@ class PositionResetTests(TestCase):
             path = Path(directory) / "run.csv"
             vehicle_run.run_vehicle(
                 controller, path, archive="test.fmu", model_file="model.yaml", duration=4 * DT,
+                crg=crg, initial_pose=PlanarPose(8, 0, 0) if crg is not None else None,
                 fmu_step=DT, controller_period=DT, track=track, collision=collision,
                 tracking_projection=TrackProjection(track), opponent_control=control, enable_position_reset=True,
                 publish_pose_3d=True,
@@ -132,6 +138,23 @@ class PositionResetTests(TestCase):
         self.assertEqual(lateral.reset.call_count, 1 if fail else 2)
         self.assertEqual(longitudinal.reset.call_count, lateral.reset.call_count)
         return fmu, samples, OpponentTrajectory(track, box)
+
+    def test_crg_startup_and_recovery_use_one_converter_only_at_restarts(self):
+        params = {"vehicle.s_start": 8., "vehicle.w_start": 0., "vehicle.motion.yaw_start": 0.,
+                  "h": .03, "p": .01, "r": -.02}
+        with patch.object(vehicle_run, "Initializer") as factory:
+            convert = factory.return_value.__enter__.return_value
+            convert.side_effect = lambda _: params.copy()
+            fmu, _, _ = self.simulate((8, 1, 0, 0), [False, True, True, False, False, False],
+                                      fail=True, crg=object())
+            factory.assert_called_once()
+            factory.return_value.__exit__.assert_called_once()
+            self.assertEqual(convert.call_count, 3)
+            for call in convert.call_args_list:
+                self.assertEqual(call.args[0], PlanarPose(8, 0, 0))
+            for call in fmu.reinitialize.call_args_list:
+                self.assertEqual(call.args[2], {**params, "v": 0., "g": 1})
+                self.assertTrue(call.kwargs["recovering"])
 
     def test_repeated_reset_during_normal_outside_wrong_way_and_overturned_driving(self):
         cases = {

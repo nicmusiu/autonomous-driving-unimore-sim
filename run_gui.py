@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 
 from zmq import ZMQError
 
@@ -47,17 +47,27 @@ def main():
             subscriber = stack.enter_context(TelemetrySubscriber(telemetry.endpoint))
             endpoint = config.runtime_connect_endpoint()
             control = stack.enter_context(RuntimeControl.connect(endpoint)) if endpoint else None
+            road = None
+            if gui.view_mode == "3D" and config.model is not None and config.model.crg is not None:
+                from simulator.crg import Road
+
+                crg = config.model.crg
+                road = stack.enter_context(closing(Road(crg.road_file, crg.library)))
             window = TelemetryDashboard(
                 subscriber, history, refresh_rate=gui.refresh_rate, track=track, model=model,
                 walls=walls, show_collision_box=gui.show_collision_box,
                 view_mode=gui.view_mode, vehicle_height=gui.vehicle_height, mesh_path=gui.mesh_path,
                 mesh_wheelbase=gui.mesh_wheelbase, mesh_front_axle_x=gui.mesh_front_axle_x,
-                mesh_ground_offset=gui.mesh_ground_offset,
+                mesh_ground_offset=gui.mesh_ground_offset, mesh_com_z=gui.mesh_com_z,
+                road=road, road_color=gui.road_color, road_wireframe=gui.road_wireframe,
+                road_spacing=(gui.road_spacing_u, gui.road_spacing_v),
+                residual_scales=(gui.residual_sigma_u, gui.residual_sigma_v),
+                residual_range_mm=gui.residual_range_mm,
                 opponent_control=control,
             )
             window.show()
             return app.exec()
-    except (ValueError, ZMQError) as error:
+    except (ValueError, OSError, ZMQError) as error:
         parser.error(str(error))
     except ModuleNotFoundError as error:
         if error.name == "OpenGL":

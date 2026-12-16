@@ -40,7 +40,8 @@ class TelemetryDashboard(QWidget):
         walls: WallGeometry | CollisionWalls | None = None, show_collision_box: bool = False,
         view_mode: str = "2D", vehicle_height: float = 1.1, mesh_path=None,
         mesh_wheelbase=None, mesh_front_axle_x=None, mesh_ground_offset=None,
-        opponent_control=None,
+        opponent_control=None, road=None, road_color="standard", road_spacing=(0.60, 0.10),
+        mesh_com_z=None, residual_scales=(1.5, 0.40), residual_range_mm=30.0, road_wireframe=False,
     ):
         super().__init__()
         self._subscriber = subscriber
@@ -113,7 +114,9 @@ class TelemetryDashboard(QWidget):
                 track, walls, model, vehicle_height, show_collision_box=show_collision_box,
                 mesh_path=mesh_path, mesh_wheelbase=mesh_wheelbase,
                 mesh_front_axle_x=mesh_front_axle_x, mesh_ground_offset=mesh_ground_offset,
-                opponent_corners=corners,
+                opponent_corners=corners, road=road, road_color=road_color, road_wireframe=road_wireframe,
+                road_spacing=road_spacing, mesh_com_z=mesh_com_z,
+                residual_scales=residual_scales, residual_range_mm=residual_range_mm,
             )
         else:
             self._scene = Scene2D(track, walls, model, show_collision_box=show_collision_box,

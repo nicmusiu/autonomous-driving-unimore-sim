@@ -92,6 +92,7 @@ def main():
                 fmu_step=simulation.fmu_step, controller_period=settings.period, initial_pose=initial_pose,
                 startup_command=startup_command,
                 model_file=config.model.model_file if config.model is not None else None,
+                crg=config.model.crg if config.model is not None else None,
                 track=track, collision=config.collision,
                 publish_pose_3d=True, opponent_control=opponent_control,
                 enable_position_reset=opponent_control is not None and track is not None,

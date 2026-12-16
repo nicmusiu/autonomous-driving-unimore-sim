@@ -54,6 +54,18 @@ class CollisionBox:
 
 
 @dataclass(frozen=True)
+class CRGCalibration:
+    fmu_road: str
+    parameters: dict[str, str]
+    mass: float
+    com_x: float
+    front_hub: tuple[float, float, float]
+    rear_hub: tuple[float, float, float]
+    front_contact_offset: float
+    rear_contact_offset: float
+
+
+@dataclass(frozen=True)
 class ModelData:
     """Static vehicle parameters in SI units, with chassis-local reference points."""
 
@@ -65,3 +77,4 @@ class ModelData:
     tires: TireParameters
     fmu_inputs: tuple[FMUInput, ...] | None = None
     collision_box: CollisionBox | None = None
+    crg_calibration: CRGCalibration | None = None

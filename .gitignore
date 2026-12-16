@@ -45,12 +45,19 @@ htmlcov/
 /config/models/*/*.yml
 !/config/models/example/model.yaml
 
-# Python cache
-__pycache__/
-*.pyc
-
-# Local trajectory asset
+# Local road data, tire parameters, and CAD materials and textures
+*.[cC][rR][gG]
+*.[tT][iI][rR]
 /assets/track.json
+/assets/vehicles/
 
-# Locally supplied vehicle mesh
-/assets/vehicles/F1_Car.obj
+# Generated mesh archives and native builds
+*.npz
+*.so
+*.so.*
+*.dylib
+*.dll
+*.o
+*.a
+/collision_engine_cpp/build*/
+/collision_engine_cpp/cmake-build-*/

@@ -1,12 +1,14 @@
-"""Load and register the original F1 mesh in the vehicle's CoM frame."""
+"""Load and register vehicle meshes in the vehicle's CoM frame."""
 
+import logging
 from array import array
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 
-DEFAULT_MESH = Path(__file__).resolve().parents[1] / "assets/vehicles/F1_Car.obj"
+DEFAULT_MESH = Path(__file__).resolve().parents[1] / "assets/vehicles/superformula_a2rl_v2.obj"
 BODY_GROUPS = ("F1 Car Body.STEP", "F1 Car Body.STEP001")
 FRONT_WHEELS = ("Wheel.STEP", "Wheel3.STEP")
 REAR_WHEELS = ("Wheel4.STEP", "Wheel2.STEP")
@@ -14,7 +16,7 @@ REAR_WHEELS = ("Wheel4.STEP", "Wheel2.STEP")
 WHEEL_GROUPS = (FRONT_WHEELS[1], FRONT_WHEELS[0], REAR_WHEELS[1], REAR_WHEELS[0])
 
 
-def load_vehicle_mesh(path, wheelbase, front_axle_x, axle_center_y, ground_z):
+def _load_legacy_mesh(path, wheelbase, front_axle_x, axle_center_y, ground_z):
     """Return CoM-relative vertices and the original triangles grouped by OBJ name."""
     coordinates = array("f")
     groups = {}
@@ -65,3 +67,133 @@ def load_vehicle_mesh(path, wheelbase, front_axle_x, axle_center_y, ground_z):
         return np.ascontiguousarray(local, dtype=np.float32), triangles
     except (OSError, ValueError, OverflowError) as error:
         raise ValueError(f"Could not load vehicle mesh {path}: {error}") from error
+
+
+@dataclass
+class MeshPart:
+    faces: np.ndarray
+    color: tuple | None = None
+    normals: np.ndarray | None = None
+    texture: Path | None = None
+    uv: np.ndarray | None = None
+
+
+def _materials(path):
+    properties = {}
+    for line in path.read_text().splitlines():
+        key, _, value = line.strip().partition(" ")
+        if key == "newmtl":
+            current = properties[value] = {}
+        elif key in ("Kd", "d", "map_Kd"):
+            current[key] = value.strip()
+
+    missing = set()
+    materials = {}
+    for name, props in properties.items():
+        texture = None
+        if "map_Kd" in props:
+            filename = Path(props["map_Kd"])
+            # Blender may embed an absolute path from the artist's workstation.
+            texture = path.parent / filename.name
+            if not texture.is_file():
+                texture = path.parent / filename
+            if not texture.is_file():
+                missing.add(filename.name)
+                texture = None
+        # Blender exports linear diffuse values. The viewport uses display RGB.
+        fallback = {"TYRE": .015, "vray_CARBONO": .025, "vray_SF_Disc": .15}.get(name, .55)
+        rgb = np.array(props["Kd"].split(), float) if "Kd" in props else np.full(3, fallback)
+        rgb = np.clip(rgb, 0, 1)
+        rgb = np.where(rgb <= .0031308, 12.92 * rgb, 1.055 * rgb ** (1 / 2.4) - .055)
+        materials[name] = ((*rgb, float(props.get("d", 1))), texture)
+    if missing:
+        logging.getLogger(__name__).warning("Missing diffuse textures: %s", ", ".join(sorted(missing)))
+    return materials
+
+
+def _read_export(path):
+    positions, normals, uv = array("f"), array("f"), array("f")
+    materials, batches = {}, {}
+    obj = material = None
+    with path.open("rb") as stream:
+        for line in stream:
+            key, _, value = line.partition(b" ")
+            if key == b"mtllib":
+                materials.update(_materials(path.parent / value.strip().decode()))
+            elif key == b"o":
+                obj = value.strip().decode()
+            elif key == b"usemtl":
+                material = value.strip().decode()
+                indices = batches.setdefault((obj, material), array("I"))
+            elif key == b"v":
+                positions.extend(map(float, value.split()))
+            elif key == b"vn":
+                normals.extend(map(float, value.split()))
+            elif key == b"vt":
+                uv.extend(map(float, value.split()))
+            elif key == b"f":
+                # These five 80 m planes are the export studio, outside the car.
+                if obj in ("Plane", "Plane.001", "Plane.002", "Plane.003", "Plane.004"):
+                    continue
+                if material is None:
+                    raise ValueError("missing usemtl")
+                refs = value.replace(b"//", b"/0/").replace(b"/", b" ").split()
+                if len(refs) == 9:
+                    indices.extend(map(int, refs))
+                elif len(refs) == 12:
+                    indices.extend(map(int, refs[:9] + refs[:3] + refs[6:]))
+                else:
+                    raise ValueError("expected triangles or quads with vertex normals")
+    # OBJ +Z forward, +X left, +Y up. Cyclic permutation preserves winding.
+    def chassis(data):
+        return np.ascontiguousarray(np.frombuffer(data, np.float32).reshape(-1, 3)[:, [2, 0, 1]])
+
+    return chassis(positions), chassis(normals), np.frombuffer(uv, np.float32).reshape(-1, 2), materials, batches
+
+
+def _load_export(path, wheelbase, front_axle_x, axle_center_y, ground_z):
+    vertices, normals, uv, materials, batches = _read_export(path)
+    rims = dict(zip(("TIRE_LF", "TIRE_RF", "TIRE_LR", "TIRE_RR"), WHEEL_GROUPS))
+    parts = {}
+    for (obj, name), data in batches.items():
+        if not data:
+            continue
+        color, texture = materials[name]
+        refs = np.frombuffer(data, np.uint32).reshape(-1, 3, 3) - 1
+        if obj == "Object001":
+            # The export combines all four rubber tires. Split whole triangles
+            # by quadrant so each tread steers and spins with its own rim.
+            centers = vertices[refs[:, :, 0]].mean(axis=1)
+            quadrant = 2 * (centers[:, 0] < 0) + (centers[:, 1] < 0)
+            pieces = ((wheel, refs[quadrant == i]) for i, wheel in enumerate(WHEEL_GROUPS))
+        else:
+            pieces = [(rims.get(obj, obj), refs)]
+        for group, chunk in pieces:
+            coords = uv[chunk[:, :, 1]] if texture else None
+            parts[group, name] = MeshPart(chunk[:, :, 0].copy(), color,
+                                          normals[chunk[:, :, 2]], texture, coords)
+
+    tires = [vertices[parts[w, "TYRE"].faces.reshape(-1)] for w in WHEEL_GROUPS]
+    centers = np.array([(t.min(0) + t.max(0)) / 2 for t in tires])
+    front, rear = centers[:2, 0].mean(), centers[2:, 0].mean()
+    if not front > rear or not np.isfinite(vertices).all():
+        raise ValueError("invalid axle geometry")
+    vertices -= (front, centers[:, 1].mean(), min(t[:, 2].min() for t in tires))
+    vertices *= wheelbase / (front - rear)
+    vertices += (front_axle_x, axle_center_y, ground_z)
+    return vertices, parts
+
+
+def load_vehicle_mesh(path, wheelbase, front_axle_x, axle_center_y, ground_z):
+    args = path, wheelbase, front_axle_x, axle_center_y, ground_z
+    try:
+        with path.open("rb") as stream:
+            for line in stream:
+                if line.startswith((b"mtllib ", b"o ")):
+                    return _load_export(*args)
+                if line.startswith(b"g "):
+                    break
+    except (OSError, ValueError, OverflowError, KeyError, IndexError) as error:
+        raise ValueError(f"Could not load vehicle mesh {path}: {error}") from error
+    vertices, groups = _load_legacy_mesh(*args)
+    return vertices, {(name, None): MeshPart(faces) for name, faces in groups.items()}

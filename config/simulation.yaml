@@ -16,6 +16,11 @@ scenario:
 # Static vehicle parameters in SI units.
 model:
   model_file: models/example/model.yaml
+  # Omit crg for flat-road exports.
+  crg:
+    road_file: ../../FmuData/Track/Road.crg
+    library: ../results/crg/grid.so
+    tire_directory: ../../FmuData/a2rl/TirFiles/SelectedTir
 
 # Execution mode and control tuning. Lookahead is in m and target speed in m/s.
 controller:
@@ -48,8 +53,16 @@ collision_file: collision.yaml
 gui:
   view_mode: "3D"
   vehicle_height: 1.1  # Collision outline height [m]
-  mesh_path: ../assets/vehicles/F1_Car.obj
-  # Visual calibration from the initialized FMU on the flat road [m].
+  mesh_path: ../assets/vehicles/superformula_a2rl_v2.obj
+  road_color: residual  # none, standard, absolute, relative, residual
+  road_wireframe: true  # overlay CRG triangle edges on a visible surface
+  residual_sigma_u: 1.50  # Gaussian longitudinal smoothing [m]
+  residual_sigma_v: 0.40  # Gaussian lateral smoothing [m]
+  residual_range_mm: 30.0  # white to black spans +/- this magnitude [mm]
+  road_spacing_u: 0.60  # longitudinal [m]
+  road_spacing_v: 0.10  # lateral [m]
+  mesh_com_z: 0.293971068  # Initial total CoM, chassis-local Z [m], for CRG wheel mounts
+  # Body registration from the initialized FMU on the flat road [m].
   mesh_wheelbase: 3.115595
   mesh_front_axle_x: 1.776321  # Front hub midpoint relative to the total CoM.
   mesh_ground_offset: 0.313970  # Downward CoM-to-mesh offset calibrated at the IMS start pose.

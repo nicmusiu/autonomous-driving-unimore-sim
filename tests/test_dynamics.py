@@ -7,8 +7,6 @@ from unittest.mock import Mock
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-import numpy as np
-
 from communication.messages import CommandSample, decode_state, decode_telemetry, encode_state
 from configuration import SimulationConfig
 from controllers import BaseController, VehicleCommand

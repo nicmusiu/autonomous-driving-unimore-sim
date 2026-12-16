@@ -62,3 +62,23 @@ fmu_inputs:
   wakeDistance: {type: Real, size: 2, default: [1000, 1000]}
   collisionForces: {type: Real, size: 3, default: [0, 0, 0]}
   collisionTorques: {type: Real, size: 3, default: [0, 0, 0]}
+
+# Measured at initialization for a2rl_collisions_ports_v0. Independent of
+# the nominal controller geometry above. Left hubs in chassis XYZ [m].
+crg_calibration:
+  fmu_road: ../FmuData/Track/Road.crg  # literal filename embedded in the FMU
+  mass: 770.32  # total [kg]
+  com_x: -1.77622857
+  front_hub: [0.000311, 0.787756, 0.276627]
+  rear_hub: [-3.115143, 0.747005, 0.246872]
+  front_contact_offset: 0.01945  # outward [m]
+  rear_contact_offset: 0.01026
+  parameters:
+    s: vehicle.s_start
+    w: vehicle.w_start
+    yaw: vehicle.motion.yaw_start
+    height: vehicle.motion.h_start
+    pitch: vehicle.motion.pitch_start
+    roll: vehicle.motion.roll_start
+    velocity: vehicle.v_start
+    gear: vehicle.initialGear
