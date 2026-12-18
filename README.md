@@ -16,9 +16,23 @@ python -m pip install -e ".[dev]"
 python -m pip install -e ".[gui]"
 ```
 
-## Prepare OpenCRG for the Yas North example
+## Select a vehicle
 
-The example uses the external road and tire files read by the A2RL export. Build the [OpenCRG bridge](docs/crg-initialization.md#setup) before starting the simulator. For a flat-road FMU, omit `model.crg`. Flat-road runs need no bridge.
+Set `model.model_file` in [config/simulation.yaml](config/simulation.yaml). Paths inside each profile resolve from its own directory. See the [configuration migration table](docs/architecture.md#model-profiles).
+
+| Profile | Required for simulation |
+| --- | --- |
+| [models/educational/model.yaml](config/models/educational/model.yaml) | Local `SportCarUnimore.fmu` with a single brake. Keep `enabled: false` in `config/collision.yaml`. No CRG, native bridge or tire files are needed. |
+| [models/a2rl/model.yaml](config/models/a2rl/model.yaml) | A2RL four-brake archive, its external resources and the [OpenCRG bridge](docs/crg-initialization.md#setup). Set `enabled: true` in `config/collision.yaml` for physical collisions. |
+
+Both examples use the selected racing line for Pure Pursuit. The 3D viewer also needs the OBJ referenced by the profile. Headless runs and the 2D viewer can omit CAD assets. Restart the GUI after switching profiles. Each profile keeps its local CAD files under `config/models/<profile>/assets/`. These files are excluded from Git.
+
+| Profile | `visualization.mesh_path` in `model.yaml` |
+| --- | --- |
+| educational | `assets/Nissan Altima 2013.obj` |
+| a2rl | `assets/superformula_a2rl_v2.obj` |
+
+Place each matching MTL beside its OBJ and preserve texture subdirectories relative to the MTL. Missing diffuse images use material colors.
 
 ## Configure
 
@@ -26,18 +40,19 @@ Edit [config/simulation.yaml](config/simulation.yaml) to select a run. Relative 
 
 | Section | Settings |
 | --- | --- |
-| `simulation` | `fmu_path`, `duration` in seconds, `real_time`, `csv`, `logging_file` |
+| `simulation` | `duration` in seconds, `real_time`, `csv`, `logging_file` |
 | `initial_pose` | For flat roads, omit or use `null` for FMU defaults. Use `x`, `y` in meters and `yaw` in radians for an explicit pose. Use `reference_index` for a zero-based track point with yaw. |
 | `scenario` | `track_file` and optional `yaw_unit` (`rad` or `deg`) |
-| `model` | `model_file` with vehicle parameters and optional FMI input definitions. Optional `crg` enables [road-relative initialization](docs/crg-initialization.md). |
+| `model` | `model_file` selects the complete vehicle profile. |
 | `controller` | `mode` (`local` or `remote`), `period` in seconds, `endpoint`, `startup_timeout` in seconds (default 30), `connection_timeout_ms`, `response_timeout_ms`, and separate `lateral` and `longitudinal` settings |
 | `controller.lateral` | `type: pure_pursuit` and `lookahead_distance` in meters |
 | `controller.longitudinal` | `type: proportional`, `target_speed` in m/s, `kp_throttle` and `kp_brake` |
 | `controller.gear_controller` | `enabled`, `n_gears`, RPM thresholds `rpm_up` and `rpm_down`, and `min_shift_time` in simulation seconds |
+| `opponents` | Initial activation and vehicle list for kinematic ghosts. |
 | `collision_file` | Path to [config/collision.yaml](config/collision.yaml), which defines wall and opponent collision settings. |
 | `gui.road_color` | [3D CRG surface](docs/crg-visualization.md) with `standard`, `absolute`, `relative` or `residual` coloring. Select `none` to show the projected lines and walls without the road mesh. Residual mode highlights local height differences on a linear white–grey–black scale (default ±30 mm). Default mesh spacing is 0.60 m along the road and 0.10 m across it. |
 | `gui.road_wireframe` | Overlay dark triangle edges on a visible CRG surface. Defaults to `false` and has no effect with `road_color: none`. |
-| `gui.view_mode` | `"2D"` (default) or `"3D"`. The 3D view uses the local `assets/vehicles/superformula_a2rl_v2.obj` mesh with its companion MTL and diffuse textures. Ego and opponents share this mesh. Set `gui.show_collision_box` to display collision outlines and `gui.vehicle_height` to set their height in meters. |
+| `gui.view_mode` | `"2D"` (default) or `"3D"`. The 3D view uses the model’s `visualization.mesh_path` with its companion MTL and diffuse textures. Ego and opponents share this mesh. Set `gui.show_collision_box` to display collision outlines and `visualization.vehicle_height` in the profile to set their height in meters. |
 | `telemetry` | `enabled`, `endpoint`, optional `control_bind_endpoint` and `control_connect_endpoint` |
 | `gui` | `refresh_rate` in Hz, `history_size` in received samples |
 
@@ -45,7 +60,9 @@ The controller and acquisition periods both default to 20 ms. Controller communi
 
 Edit [config/logging.yaml](config/logging.yaml) to set `sample_period` in seconds and change the ordered `signals` mapping from internal names to CSV headers. Comment out entries with `#` to disable columns, reorder them to move columns, and edit aliases to rename them. If omitted, `sim_time` is inserted as the first column. Aliases label values in their existing units. The CSV mask applies only to the file.
 
-In [config/collision.yaml](config/collision.yaml), `enabled` controls walls from the track's optional hard-boundary pairs. Walls and opponents share `stiffness`, `damping`, `friction_coefficient`, `friction_velocity_epsilon` and `contact_height_offset`. `wall_thickness` applies to walls. Set `opponents.enabled: true` to start with ghosts active. Each entry under `opponents.vehicles` defines a unique `name`, `initial_s` in meters along the reference, `speed` in meters per second along the reference, and `lateral_offset` in meters (positive to the left). Ghosts inherit the ego vehicle's collision box.
+In [config/collision.yaml](config/collision.yaml), `enabled` controls physical collisions with walls and opponents. With it disabled, the GUI still draws hard boundaries and collision input mappings are optional. With it enabled, map all three forces and all three torques to Real FMU inputs. Walls and opponents share `stiffness`, `damping`, `friction_coefficient`, `friction_velocity_epsilon` and `contact_height_offset`. `wall_thickness` applies to walls.
+
+In `config/simulation.yaml`, set `opponents.enabled: true` to start with ghosts active. Each entry under `opponents.vehicles` defines a unique `name`, `initial_s` in meters along the reference, `speed` in meters per second along the reference, and `lateral_offset` in meters (positive to the left). Ghosts inherit the ego vehicle's collision box.
 
 For live control, run both processes with the same simulation YAML, enable telemetry, and set `telemetry.control_bind_endpoint` (the example uses loopback port 5557). Use `telemetry.control_connect_endpoint` for a remote GUI or wildcard bind. Existing configurations can still use `opponents.control_endpoint`. The **Enable opponents** checkbox takes effect at an FMU step boundary and applies to both viewports and collision detection. Wall settings are independent.
 

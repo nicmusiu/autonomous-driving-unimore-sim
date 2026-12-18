@@ -67,7 +67,7 @@ class WallGeometry:
 
     @classmethod
     def from_track(cls, track, collision):
-        if not collision.enabled or track is None or (track.hard_left is None and track.hard_right is None):
+        if track is None or (track.hard_left is None and track.hard_right is None):
             return None
         x_left, y_left = track.hard_left or ((), ())
         return cls.from_boundaries(
@@ -90,6 +90,8 @@ class CollisionWalls:
 
     @classmethod
     def from_track(cls, track, collision):
+        if not collision.enabled:
+            return None
         geometry = WallGeometry.from_track(track, collision)
         if geometry is None:
             return None

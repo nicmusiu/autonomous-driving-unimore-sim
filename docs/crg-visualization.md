@@ -2,14 +2,14 @@
 
 ## Run
 
-Build the [existing OpenCRG bridge](crg-initialization.md#setup) and use the same simulation YAML for both processes. Launch each command in its own terminal from the checkout root.
+Select `models/a2rl/model.yaml` in the simulation YAML. Build the [existing OpenCRG bridge](crg-initialization.md#setup) and use the same simulation YAML for both processes. Launch each command in its own terminal from the checkout root.
 
 ```sh
 python run_gui.py --config config/simulation.yaml
 python run_simulator.py --config config/simulation.yaml
 ```
 
-With `gui.view_mode: "3D"` and `model.crg` present, the dashboard opens `model.crg.road_file` with `model.crg.library` in the GUI process. An inaccessible or invalid road fails explicitly. Omit `model.crg` for the existing flat display. The 2D dashboard never opens the road. No NPZ or standalone generation step is needed.
+With `gui.view_mode: "3D"` and `crg` present in the selected model YAML, the dashboard opens `crg.road_file` with `crg.library` in the GUI process. An inaccessible or invalid road fails explicitly. Omit `crg` for the existing flat display. The 2D dashboard never opens the road. No NPZ or standalone generation step is needed.
 
 | GUI setting | Meaning |
 |---|---|

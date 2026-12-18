@@ -107,16 +107,21 @@ class Road:
 class Initializer:
     """One calibrated road for the lifetime of a simulator run."""
 
-    def __init__(self, config, calibration):
+    def __init__(self, config, calibration, resources):
         if calibration is None:
             raise ValueError("model.crg requires crg_calibration in model.yaml")
-        if not config.road_file.samefile(calibration.fmu_road):
+        if resources.tire_directory is None:
+            raise ValueError("CRG initialization requires external_resources.tire_directory")
+        embedded = calibration.fmu_road
+        if resources.working_directory is not None:
+            embedded = resources.working_directory / embedded
+        if not config.road_file.samefile(embedded):
             raise ValueError(
                 "model.crg.road_file differs from the FMU road in this working directory"
             )
         self.config = config
         self.calibration = calibration
-        self.radius, self.stiffness = tire_data(config.tire_directory)
+        self.radius, self.stiffness = tire_data(resources.tire_directory)
 
     def __enter__(self):
         self.road = Road(self.config.road_file, self.config.library)

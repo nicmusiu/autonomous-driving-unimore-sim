@@ -9,6 +9,7 @@ from time import perf_counter
 
 import numpy as np
 
+from models import load_model
 from simulator.crg import Road
 from visualization.road_surface import axis, mesh, native_grid, project_samples
 
@@ -114,14 +115,15 @@ def error(p, rows, cols):
 
 
 def main():
+    crg = load_model("config/models/a2rl/model.yaml").crg
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--file", type=Path, default=Path("assets/track/yas_marina_north.crg")
+        "--file", type=Path, default=crg.road_file
     )
     parser.add_argument(
         "--track", type=Path, default=Path("scenarios/YasNorth/race_0m.json")
     )
-    parser.add_argument("--library", type=Path, default=Path("results/crg/grid.so"))
+    parser.add_argument("--library", type=Path, default=crg.library)
     parser.add_argument("--stride", type=int, nargs=2, default=(4, 1))
     parser.add_argument(
         "--residual", action="store_true", help="cache native-grid residuals"

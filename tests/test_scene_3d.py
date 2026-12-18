@@ -20,7 +20,7 @@ class Scene3DTests(TestCase):
         from visualization.scene_3d import Scene3D
 
         self.app = mkQApp()
-        self.model = load_model(Path(__file__).resolve().parents[1] / "config/models/example/model.yaml")
+        self.model = load_model(Path(__file__).resolve().parents[1] / "config/models/a2rl/model.yaml")
         from visualization.vehicle_mesh import BODY_GROUPS, FRONT_WHEELS, REAR_WHEELS
 
         fixture = TemporaryDirectory()
@@ -54,6 +54,26 @@ class Scene3DTests(TestCase):
         self.assertEqual(tuple(decoded.additional_signals[key] for key in POSE_ROTATION),
                          sum(rotation, ()))
         return decoded
+
+    def test_educational_track_only_moves_wheels_laterally(self):
+        from visualization.scene_3d import Scene3D
+
+        model = load_model(Path(__file__).resolve().parents[1] / "config/models/educational/model.yaml")
+        baseline = replace(model, visualization=replace(model.visualization, mesh_front_track=None,
+                                                        mesh_rear_track=None))
+        scenes = []
+        for profile in (baseline, model):
+            scene = Scene3D(None, None, profile, 1.1, mesh_path=self.mesh_path)
+            self.addCleanup(scene.close)
+            scenes.append(scene)
+        scene._wheel_spin = [1.2] * 4
+        scene._place_wheels(dict(zip(FRONT_WHEEL_STEERING, (.45, -.45))))
+        for i, (item, pivot, mount) in enumerate(scene._wheels):
+            _, old_pivot, old_mount = scenes[0]._wheels[i]
+            self.assertEqual(pivot, old_pivot)
+            self.assertEqual((mount.x(), mount.z()), (old_mount.x(), old_mount.z()))
+            self.assertAlmostEqual(mount.y(), (.89 if i < 2 else .895) * (-1)**i, places=6)
+            np.testing.assert_allclose(item.transform().map(pivot).toTuple(), mount.toTuple(), atol=1e-6)
 
     def test_world_translation_and_right_hand_roll_pitch_yaw(self):
         from PySide6.QtGui import QVector3D

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,30 @@ class CRGCalibration:
 
 
 @dataclass(frozen=True)
+class CRGConfig:
+    road_file: Path
+    library: Path
+
+
+@dataclass(frozen=True)
+class ExternalResources:
+    working_directory: Path | None = None
+    tire_directory: Path | None = None
+
+
+@dataclass(frozen=True)
+class Visualization:
+    vehicle_height: float = 1.1
+    mesh_path: Path | None = None
+    mesh_wheelbase: float | None = None
+    mesh_front_axle_x: float | None = None
+    mesh_ground_offset: float | None = None
+    mesh_com_z: float | None = None
+    mesh_front_track: float | None = None
+    mesh_rear_track: float | None = None
+
+
+@dataclass(frozen=True)
 class ModelData:
     """Static vehicle parameters in SI units, with chassis-local reference points."""
 
@@ -78,3 +103,7 @@ class ModelData:
     fmu_inputs: tuple[FMUInput, ...] | None = None
     collision_box: CollisionBox | None = None
     crg_calibration: CRGCalibration | None = None
+    fmu_path: Path | None = None
+    crg: CRGConfig | None = None
+    external_resources: ExternalResources = ExternalResources()
+    visualization: Visualization = Visualization()

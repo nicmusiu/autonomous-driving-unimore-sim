@@ -46,8 +46,7 @@ class ConfigurationTests(TestCase):
         self.assertEqual(config.runtime_connect_endpoint(), "tcp://127.0.0.1:5557")
 
     def test_relative_paths_resolve_from_config_directory(self):
-        config = load_config(self.write({"simulation": {"fmu_path": "model.fmu", "csv": "results/run.csv"}}))
-        self.assertEqual(config.simulation.fmu_path, self.directory / "model.fmu")
+        config = load_config(self.write({"simulation": {"csv": "results/run.csv"}}))
         self.assertEqual(config.simulation.csv, self.directory / "results/run.csv")
 
     def test_missing_and_malformed_files(self):
@@ -73,6 +72,11 @@ class ConfigurationTests(TestCase):
 
     def test_unknown_fields_types_ranges_and_misaligned_periods(self):
         for values, field in (
+            ({"simulation": {"fmu_path": "old.fmu"}}, "simulation.fmu_path"),
+            ({"model": {"model_file": "car.yaml", "crg": {}}}, "model.crg"),
+            ({"gui": {"mesh_path": "old.obj"}}, "gui.mesh_path"),
+            ({"gui": {"mesh_com_z": 1}}, "gui.mesh_com_z"),
+            ({"gui": {"vehicle_height": 1}}, "gui.vehicle_height"),
             ({"simulaton": {}}, "config.simulaton"),
             ({"simulation": []}, "simulation"),
             ({"initial_pose": {"height": 2}}, "initial_pose.height"),

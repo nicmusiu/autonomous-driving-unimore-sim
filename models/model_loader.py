@@ -1,4 +1,4 @@
-from dataclasses import fields
+from dataclasses import MISSING, fields
 from math import isclose, isfinite
 from pathlib import Path
 
@@ -6,18 +6,18 @@ from yaml_config import read_yaml
 
 from .model import (
     CRGCalibration, CollisionBox, FMUInput, MassProperties, ModelData, ReferencePoints, SteeringParameters, TireParameters,
-    VehicleGeometry,
+    CRGConfig, ExternalResources, VehicleGeometry, Visualization,
 )
 
 
 _GEOMETRY_TOLERANCE_M = 0.001
 
 
-def _object(value, schema, label, *, optional=()):
+def _object(value, schema, label):
     if not isinstance(value, dict):
         raise ValueError(f"{label} must be a YAML mapping")
     expected = {field.name for field in fields(schema)}
-    missing = expected - value.keys() - set(optional)
+    missing = {field.name for field in fields(schema) if field.default is MISSING} - value.keys()
     if missing:
         raise ValueError(f"Missing required field {label}.{min(missing)}")
     unknown = value.keys() - expected
@@ -38,9 +38,9 @@ def _number(value, label):
     raise ValueError(f"{label} must be a finite number")
 
 
-def _numbers(data, schema, label, *, signed=(), optional=()):
+def _numbers(data, schema, label, *, signed=()):
     result = {}
-    for name, value in _object(data, schema, label, optional=optional).items():
+    for name, value in _object(data, schema, label).items():
         field = f"{label}.{name}"
         number = _number(value, field)
         if name not in signed and number <= 0:
@@ -127,11 +127,51 @@ def _crg_calibration(data):
     return CRGCalibration(**values)
 
 
+def _path(base, value, label):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} must be a nonempty path string")
+    return (base / value).resolve()
+
+
+def _resources(data, base):
+    crg = data.get("crg")
+    if crg is not None:
+        paths = _object(crg, CRGConfig, "crg")
+        crg = CRGConfig(**{k: _path(base, v, f"crg.{k}") for k, v in paths.items()})
+    resources = _object(data.get("external_resources", {}), ExternalResources, "external_resources")
+    external = ExternalResources(**{
+        key: _path(base, value, f"external_resources.{key}")
+        for key, value in resources.items() if value is not None
+    })
+    return crg, external
+
+
+def _visualization(data, base):
+    settings = _object(data, Visualization, "visualization")
+    values = {}
+    for key, value in settings.items():
+        label = f"visualization.{key}"
+        if key == "mesh_path":
+            values[key] = _path(base, value, label) if value is not None else None
+        elif value is not None or key == "vehicle_height":
+            values[key] = _number(value, label)
+            if key in ("vehicle_height", "mesh_wheelbase", "mesh_ground_offset",
+                       "mesh_front_track", "mesh_rear_track") and values[key] <= 0:
+                raise ValueError(f"{label} must be positive")
+    return Visualization(**values)
+
+
 def load_model(path) -> ModelData:
     """Load a vehicle model YAML file without changing the supplied parameters."""
     path = Path(path)
     try:
-        data = _object(read_yaml(path), ModelData, "model", optional=("fmu_inputs", "collision_box", "crg_calibration"))
+        data = _object(read_yaml(path), ModelData, "model")
+        base = path.resolve().parent
+        archive = data.get("fmu_path")
+        if archive is not None:
+            archive = _path(base, archive, "fmu_path")
+        crg, resources = _resources(data, base)
+        visualization = _visualization(data.get("visualization", {}), base)
         name = data["name"]
         if not isinstance(name, str) or not name.strip():
             raise ValueError("model.name must be a nonempty string")
@@ -156,9 +196,9 @@ def load_model(path) -> ModelData:
         inputs = _fmu_inputs(input_config) if input_config is not None else None
         box = data.get("collision_box")
         if box is not None:
-            box = _numbers(box, CollisionBox, "collision_box", signed=("offset_x", "offset_y"),
-                           optional=("offset_x", "offset_y"))
+            box = _numbers(box, CollisionBox, "collision_box", signed=("offset_x", "offset_y"))
         return ModelData(name, geometry, mass, points, steering, tires, inputs, box,
-                         _crg_calibration(data.get("crg_calibration")))
+                         crg_calibration=_crg_calibration(data.get("crg_calibration")), fmu_path=archive,
+                         crg=crg, external_resources=resources, visualization=visualization)
     except (OSError, ValueError) as error:
         raise ValueError(f"Invalid vehicle model {path}: {error}") from error

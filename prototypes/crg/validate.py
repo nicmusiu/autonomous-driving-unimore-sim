@@ -5,9 +5,10 @@ from pathlib import Path
 
 import numpy as np
 
+from models import load_model
 from simulator.fmu_wrapper import FMUWrapper
 
-from .pose import parameter_names, target
+from .pose import MODEL, parameter_names, target
 
 
 def vector(name):
@@ -34,7 +35,8 @@ def run(label, params, steps, throttle=0, brake=0):
     for key in ["hubData.hubFrame.r_0", "contactPoint.contactFrame.r_0"]:
         for w in wheels:
             names.extend(vector(w + key))
-    f = FMUWrapper("a2rl_collisions_ports_v0.fmu")
+    model = load_model(MODEL)
+    f = FMUWrapper(model.fmu_path)
     inputs = {
         "gear": 1,
         "steering": 0.0,
@@ -83,7 +85,8 @@ def run(label, params, steps, throttle=0, brake=0):
     if label in ("drive", "hold", "rest"):
         from .pose import Road
 
-        road = Road("../FmuData/Track/Road.crg", Path("results/crg/grid.so"))
+        crg = model.crg
+        road = Road(crg.road_file, crg.library)
         try:
             contacts = data[::10, 42:].reshape(-1, 3)
             z = road.at(contacts[:, :2])[:, 2]
@@ -117,7 +120,8 @@ if __name__ == "__main__":
 
         from .pose import Road
 
-        road = Road("../FmuData/Track/Road.crg", Path("results/crg/grid.so"))
+        crg = load_model(MODEL).crg
+        road = Road(crg.road_file, crg.library)
         try:
             x, y, yaw = target()
             u, v, _, heading, *_ = road.frame(x, y)

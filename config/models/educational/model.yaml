@@ -1,0 +1,75 @@
+# Vehicle dynamics:
+# The multibody vehicle model is based on a modified version of the
+# proprietary Claytex/TECHNIA Sports Car model developed in Dymola.
+# Vehicle parameters and dynamic characteristics have been modified
+# for educational purposes. The model represents a generic vehicle
+# and is not intended to reproduce any specific real-world vehicle.
+# 3D visualization:
+# Nissan Altima 2013, originally created by Jorge Cruz.
+# Source: https://grabcad.com/library/nissan-altima-2013-1
+# Adapted for real-time vehicle simulation and visualization.
+#
+# All intellectual property rights remain with their respective owners.
+
+# Self-contained export with illustrative geometry and mass properties.
+name: Educational vehicle
+fmu_path: ../../../SportCarUnimore.fmu
+
+# Nominal wheelbase and track widths, plus longitudinal CoM distances [m].
+geometry:
+  wheelbase: 2.7
+  lf: 1.362439
+  lr: 1.337574
+  front_track: 1.55
+  rear_track: 1.55
+
+# Masses [kg] and yaw inertia about the total CoM [kg·m²].
+mass_properties:
+  mass: 1593.121
+  chassis_mass: 1200.0
+  Izz: 1565.782
+
+# Chassis-local XYZ [m]. Axes point forward, left and up.
+reference_points:
+  chassis_origin:
+  - 0.0
+  - 0.0
+  - 0.0
+  center_of_mass:
+  - -1.362429
+  - -0.022757
+  - 0.011207
+  front_axle:
+  - 0.0
+  - 0.0
+  - 0.0
+  rear_axle:
+  - -2.7
+  - 0.0
+  - 0.0
+
+# Steering-wheel to road-wheel ratio [1] and configured command limits [rad].
+steering:
+  ratio: 22.0
+  command_min: -6.0
+  command_max: 6.0
+
+# Unloaded tire radius [m].
+tires:
+  unloaded_radius: 0.32
+
+# Illustrative collision envelope [m]. Offsets point from the CoM to the box center.
+collision_box:
+  length: 5.2
+  width: 1.95
+  offset_x: 0.25
+
+# FMI 2.0 input ports for the single-brake export.
+fmu_inputs:
+  steering: {type: Real, default: 0.0, command: steering}
+  throttle: {type: Real, default: 0.0, command: throttle}
+  brake: {type: Real, default: 0.0, command: brake}
+
+visualization:
+  vehicle_height: 1.1  # Collision outline height [m]
+  mesh_path: assets/Nissan Altima 2013.obj

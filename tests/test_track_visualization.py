@@ -30,7 +30,7 @@ class TrackVisualizationTests(TestCase):
         }), encoding="utf-8")
 
     def test_launcher_loads_configured_track_once(self):
-        model_path = Path(__file__).resolve().parents[1] / "config/models/example/model.yaml"
+        model_path = Path(__file__).resolve().parents[1] / "config/models/a2rl/model.yaml"
         config = self.directory / "config.yaml"
         config.write_text(yaml.safe_dump({
             "scenario": {"track_file": self.track_path.name},
@@ -221,7 +221,7 @@ class TrackVisualizationTests(TestCase):
 
         app = mkQApp()
         walls = CollisionWalls([0, 4, 4, 0], [0, 0, 4, 4])
-        model = load_model(Path(__file__).resolve().parents[1] / "config/models/example/model.yaml")
+        model = load_model(Path(__file__).resolve().parents[1] / "config/models/a2rl/model.yaml")
         window = TelemetryDashboard(Mock(), TelemetryBuffer(), model=model, walls=walls, show_collision_box=True)
         window._timer.stop()
         self.addCleanup(window.close)
@@ -253,7 +253,7 @@ class TrackVisualizationTests(TestCase):
             from visualization.vehicle_item import VehicleItem
 
             app = mkQApp()
-            model = load_model(Path(__file__).resolve().parents[1] / "config/models/example/model.yaml")
+            model = load_model(Path(__file__).resolve().parents[1] / "config/models/a2rl/model.yaml")
             item = VehicleItem(model)
             self.assertTrue(item._svg.isValid())
             width = (model.geometry.front_track + model.geometry.rear_track) / 2

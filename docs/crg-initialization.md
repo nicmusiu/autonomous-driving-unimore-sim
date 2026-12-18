@@ -2,7 +2,7 @@
 
 ## Setup
 
-Run from the simulator repository root so the exported FMU finds its working-directory-relative files. On Linux, set `base` to the ASAM OpenCRG 1.2.0 distribution's `c-api/baselib` directory. Build the existing batch bridge once per platform.
+Select `models/a2rl/model.yaml` in `config/simulation.yaml`. Run these build commands from the repository root. On Linux, set `base` to the ASAM OpenCRG 1.2.0 distribution's `c-api/baselib` directory. Build the existing batch bridge once per platform.
 
 ```sh
 mkdir -p results/crg
@@ -12,18 +12,19 @@ python run_simulator.py --no-telemetry --no-real-time --csv results/run.csv
 
 The example requires local FMU, track JSON, CRG and tire assets. The library setting points to the compiled bridge, which exports road_open, project and grid. The bridge uses the official C evaluator with the original file coordinates. It shares no handles with Dymola. The simulator builds no visualization mesh. The [3D GUI](crg-visualization.md) opens a separate dataset in its own process.
 
+Keep `initial_pose` and the model selection in the simulation YAML. The [A2RL profile](../config/models/a2rl/model.yaml) contains the resource bindings.
+
 ```yaml
-initial_pose:
-  reference_index: 0
-model:
-  model_file: models/example/model.yaml
-  crg:
-    road_file: ../../FmuData/Track/Road.crg
-    library: ../results/crg/grid.so
-    tire_directory: ../../FmuData/a2rl/TirFiles/SelectedTir
+fmu_path: ../../../a2rl_collisions_ports_v0.fmu
+external_resources:
+  working_directory: ../../..
+  tire_directory: ../../../../FmuData/a2rl/TirFiles/SelectedTir
+crg:
+  road_file: ../../../../FmuData/Track/Road.crg
+  library: ../../../results/crg/grid.so
 ```
 
-All operational paths resolve from the simulation YAML. Remove the entire `crg` block for legacy flat-road FMUs. Existing flat-road models require no extra fields or native dependency. When enabled, choose a reference index with stored heading or specify global `initial_pose: {x: ..., y: ..., yaw: ...}` in metres and radians.
+These paths resolve from the vehicle YAML directory. The working directory applies to filenames embedded in the binary. Choose a reference index with stored heading or specify a global `initial_pose: {x: ..., y: ..., yaw: ...}` in metres and radians. Self-contained flat-road profiles omit the road, calibration and external resources sections.
 
 In the vehicle YAML, `crg_calibration.fmu_road` records the literal filename used by the export, including its working-directory convention. The simulator checks file identity against `road_file` before loading. A second copy fails even with identical contents. This is a declared FMU binding. When changing exports, verify the embedded filename, the four tire files and the chassis calibration. The simulator cannot inspect a binary-only FMU's private road selection. Keep the files unchanged for the duration of a run.
 

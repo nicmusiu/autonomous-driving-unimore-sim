@@ -8,7 +8,6 @@ from pathlib import Path
 import numpy as np
 
 
-DEFAULT_MESH = Path(__file__).resolve().parents[1] / "assets/vehicles/superformula_a2rl_v2.obj"
 BODY_GROUPS = ("F1 Car Body.STEP", "F1 Car Body.STEP001")
 FRONT_WHEELS = ("Wheel.STEP", "Wheel3.STEP")
 REAR_WHEELS = ("Wheel4.STEP", "Wheel2.STEP")
@@ -94,9 +93,9 @@ def _materials(path):
         if "map_Kd" in props:
             filename = Path(props["map_Kd"])
             # Blender may embed an absolute path from the artist's workstation.
-            texture = path.parent / filename.name
+            texture = path.parent / (filename.name if filename.is_absolute() else filename)
             if not texture.is_file():
-                texture = path.parent / filename
+                texture = path.parent / filename.name
             if not texture.is_file():
                 missing.add(filename.name)
                 texture = None
@@ -154,15 +153,19 @@ def _read_export(path):
 def _load_export(path, wheelbase, front_axle_x, axle_center_y, ground_z):
     vertices, normals, uv, materials, batches = _read_export(path)
     rims = dict(zip(("TIRE_LF", "TIRE_RF", "TIRE_LR", "TIRE_RR"), WHEEL_GROUPS))
+    # The sedan exports both tires and rims as combined objects.
+    sedan = ("Tire", "Tire") in batches
+    combined = {"Tire", "Wheel"} if sedan else {"Object001"}
     parts = {}
     for (obj, name), data in batches.items():
         if not data:
             continue
         color, texture = materials[name]
         refs = np.frombuffer(data, np.uint32).reshape(-1, 3, 3) - 1
-        if obj == "Object001":
-            # The export combines all four rubber tires. Split whole triangles
-            # by quadrant so each tread steers and spins with its own rim.
+        if obj in combined:
+            # Use the renderer's tire key for axle registration and wheel pivots.
+            if sedan and obj == "Tire" and name == "Tire":
+                name = "TYRE"
             centers = vertices[refs[:, :, 0]].mean(axis=1)
             quadrant = 2 * (centers[:, 0] < 0) + (centers[:, 1] < 0)
             pieces = ((wheel, refs[quadrant == i]) for i, wheel in enumerate(WHEEL_GROUPS))

@@ -51,7 +51,6 @@ def step_count(duration, dt_fmu, label):
 
 @dataclass(frozen=True)
 class SimulationConfig:
-    fmu_path: Path = Path(__file__).with_name("SportsCarUnimore.fmu")
     duration: float = 10.0
     fmu_step: float = 0.001
     real_time: bool = True
@@ -174,12 +173,6 @@ class GUIConfig:
     stale_after: float = 1.0
     show_collision_box: bool = False
     view_mode: str = "2D"
-    vehicle_height: float = 1.1
-    mesh_path: Path | None = None
-    mesh_wheelbase: float | None = None
-    mesh_front_axle_x: float | None = None
-    mesh_ground_offset: float | None = None
-    mesh_com_z: float | None = None
     road_color: str = "standard"
     road_wireframe: bool = False
     road_spacing_u: float = 0.60
@@ -196,7 +189,6 @@ class GUIConfig:
         _boolean("gui.show_collision_box", self.show_collision_box)
         if self.view_mode not in ("2D", "3D"):
             raise ValueError('gui.view_mode must be "2D" or "3D"')
-        _number("gui.vehicle_height", self.vehicle_height, positive=True)
         _boolean("gui.road_wireframe", self.road_wireframe)
         if self.road_color not in ("none", "standard", "absolute", "relative", "residual"):
             raise ValueError("gui.road_color must be none, standard, absolute, relative or residual")
@@ -204,11 +196,6 @@ class GUIConfig:
         _number("gui.road_spacing_v", self.road_spacing_v, positive=True)
         for name in ("residual_sigma_u", "residual_sigma_v", "residual_range_mm"):
             _number(f"gui.{name}", getattr(self, name), positive=True)
-        if self.mesh_com_z is not None:
-            _number("gui.mesh_com_z", self.mesh_com_z)
-        for name in ("mesh_wheelbase", "mesh_front_axle_x", "mesh_ground_offset"):
-            if (value := getattr(self, name)) is not None:
-                _number(f"gui.{name}", value, positive=name != "mesh_front_axle_x")
 
 
 @dataclass(frozen=True)
@@ -281,16 +268,8 @@ class ScenarioConfig:
 
 
 @dataclass(frozen=True)
-class CRGConfig:
-    road_file: Path
-    library: Path
-    tire_directory: Path
-
-
-@dataclass(frozen=True)
 class ModelConfig:
     model_file: Path
-    crg: CRGConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -320,10 +299,10 @@ class Configuration:
         step_count(self.controller.period, step, "controller.period")
 
 
-def _object(value, name, schema):
+def _object(value, name, schema, *, extra=()):
     if not isinstance(value, dict):
         raise ValueError(f"{name} must be a YAML mapping")
-    unknown = value.keys() - {field.name for field in fields(schema)}
+    unknown = value.keys() - {field.name for field in fields(schema)} - set(extra)
     if unknown:
         raise ValueError(f"Unknown field {name}.{min(unknown)}")
     return dict(value)
@@ -335,11 +314,13 @@ def _resolve_path(base, name, value):
     return (base / value).resolve()
 
 
-def _load_collision(path):
-    if path is None:
-        return CollisionConfig()
-    values = _object(read_yaml(path), "collision", CollisionConfig)
-    opponents = _object(values.pop("opponents", {}), "opponents", OpponentsConfig)
+def _load_collision(path, root):
+    values = _object(read_yaml(path), "collision", CollisionConfig) if path else {}
+    if "opponents" in root and "opponents" in values:
+        raise ValueError("Define opponents only in the simulation YAML")
+    # Keep older collision files usable without changing the runtime configuration.
+    settings = root.get("opponents", values.pop("opponents", {}))
+    opponents = _object(settings, "opponents", OpponentsConfig)
     vehicles = opponents.pop("vehicles", [])
     if not isinstance(vehicles, list):
         raise ValueError("opponents.vehicles must be a YAML list")
@@ -359,10 +340,10 @@ def load_config(path=None, *, validate_timing=True):
         return Configuration()
     path = Path(path)
     try:
-        root = _object(read_yaml(path), "config", Configuration)
+        root = _object(read_yaml(path), "config", Configuration, extra=("opponents",))
         base = path.resolve().parent
         simulation = _object(root.get("simulation", {}), "simulation", SimulationConfig)
-        for name in ("fmu_path", "csv", "logging_file"):
+        for name in ("csv", "logging_file"):
             if name in simulation:
                 simulation[name] = _resolve_path(base, f"simulation.{name}", simulation[name])
         controller = _object(root.get("controller", {}), "controller", ControllerConfig)
@@ -395,20 +376,8 @@ def load_config(path=None, *, validate_timing=True):
             values = _object(model, "model", ModelConfig)
             if "model_file" not in values:
                 raise ValueError("model.model_file is required")
-            crg = values.get("crg")
-            if crg is not None:
-                paths = _object(crg, "model.crg", CRGConfig)
-                for field in fields(CRGConfig):
-                    if field.name not in paths:
-                        raise ValueError(f"model.crg.{field.name} is required")
-                    paths[field.name] = _resolve_path(base, f"model.crg.{field.name}", paths[field.name])
-                crg = CRGConfig(**paths)
-                if pose is None:
-                    raise ValueError("model.crg requires initial_pose")
-            model = ModelConfig(_resolve_path(base, "model.model_file", values["model_file"]), crg)
+            model = ModelConfig(_resolve_path(base, "model.model_file", values["model_file"]))
         gui = _object(root.get("gui", {}), "gui", GUIConfig)
-        if "mesh_path" in gui:
-            gui["mesh_path"] = _resolve_path(base, "gui.mesh_path", gui["mesh_path"])
         if "collision" in root:
             raise ValueError("Move collision settings to the file specified by collision_file")
         collision_file = (_resolve_path(base, "collision_file", root["collision_file"])
@@ -419,7 +388,7 @@ def load_config(path=None, *, validate_timing=True):
             GUIConfig(**gui),
             scenario,
             model,
-            _load_collision(collision_file),
+            _load_collision(collision_file, root),
             collision_file,
         )
         if validate_timing:

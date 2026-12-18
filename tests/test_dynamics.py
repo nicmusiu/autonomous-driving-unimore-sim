@@ -2,13 +2,14 @@ from dataclasses import replace
 from importlib.util import find_spec
 from math import pi, tau
 import os
+from pathlib import Path
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from communication.messages import CommandSample, decode_state, decode_telemetry, encode_state
-from configuration import SimulationConfig
+from models import load_model
 from controllers import BaseController, VehicleCommand
 from simulator.simulation_engine import SimulationEngine, VehicleState
 from simulator.vehicle_run import state_variables
@@ -16,7 +17,7 @@ from visualization.dynamics import acceleration_g, engine_rpm, pedal_percent, sp
 from visualization.telemetry_buffer import TelemetryBuffer, TelemetryStatus
 
 
-fmu_file = SimulationConfig().fmu_path
+fmu_file = load_model(Path(__file__).resolve().parents[1] / "config/models/educational/model.yaml").fmu_path
 
 SIGNALS = {
     "position_x": ("totalMass.r_cm_0[1]", "m"),

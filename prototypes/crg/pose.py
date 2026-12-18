@@ -7,7 +7,7 @@ from pathlib import Path
 from models import load_model
 from simulator.crg import POSE_KEYS, Road, calculate, tire_data
 
-MODEL = Path("config/models/example/model.yaml")
+MODEL = Path("config/models/a2rl/model.yaml")
 
 
 def parameter_names():
@@ -24,13 +24,14 @@ def target(index=0, track=TRACK):
 
 
 if __name__ == "__main__":
+    model = load_model(MODEL)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--road", type=Path, default=Path("../FmuData/Track/Road.crg"))
-    parser.add_argument("--library", type=Path, default=Path("results/crg/grid.so"))
+    parser.add_argument("--road", type=Path, default=model.crg.road_file)
+    parser.add_argument("--library", type=Path, default=model.crg.library)
     parser.add_argument("--track", type=Path, default=TRACK)
     parser.add_argument("--index", type=int, default=0)
     parser.add_argument(
-        "--tir", type=Path, default=Path("../FmuData/a2rl/TirFiles/SelectedTir")
+        "--tir", type=Path, default=model.external_resources.tire_directory
     )
     parser.add_argument("--output", type=Path, default=Path("results/pose/start.json"))
     args = parser.parse_args()
@@ -39,7 +40,7 @@ if __name__ == "__main__":
         goal = target(args.index, args.track)
         print("UVZ, heading, grade, bank, normal", road.frame(*goal[:2]))
         pose = calculate(
-            road, goal, load_model(MODEL).crg_calibration, *tire_data(args.tir)
+            road, goal, model.crg_calibration, *tire_data(args.tir)
         )
         args.output.parent.mkdir(exist_ok=True, parents=True)
         args.output.write_text(json.dumps(pose, indent=2) + "\n")

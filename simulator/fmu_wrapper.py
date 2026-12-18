@@ -143,9 +143,16 @@ class FMUWrapper:
                 and variable.variability in ("fixed", "tunable")
                 and variable.initial in (None, "exact", "approx"))
 
-    def has_input(self, name):
+    def configure_inputs(self, inputs):
+        """Set typed defaults after inspecting the FMU description, before initialization."""
+        if self._directory is not None:
+            raise RuntimeError("Cannot configure inputs while the FMU is running")
+        self._inputs = inputs
+
+    def has_input(self, name, expected_type=None):
         variable = self._variables.get(name)
-        return variable is not None and variable.causality == "input"
+        return (variable is not None and variable.causality == "input"
+                and (expected_type is None or variable.type == expected_type))
 
     @property
     def time(self):

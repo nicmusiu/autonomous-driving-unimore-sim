@@ -8,6 +8,7 @@ from communication.runtime_control import RuntimeControl
 from communication.telemetry_subscriber import TelemetrySubscriber
 from configuration import load_config, override
 from models import load_model
+from models.model import Visualization
 from scenarios import load_track
 from scenarios.collision_walls import WallGeometry
 from visualization.telemetry_buffer import TelemetryBuffer
@@ -31,6 +32,7 @@ def main():
             if config.scenario is not None else None
         )
         model = load_model(config.model.model_file) if config.model is not None else None
+        visual = model.visualization if model is not None else Visualization()
         walls = WallGeometry.from_track(track, config.collision)
         from PySide6.QtWidgets import QApplication
         from visualization.dashboard import TelemetryDashboard
@@ -48,17 +50,17 @@ def main():
             endpoint = config.runtime_connect_endpoint()
             control = stack.enter_context(RuntimeControl.connect(endpoint)) if endpoint else None
             road = None
-            if gui.view_mode == "3D" and config.model is not None and config.model.crg is not None:
+            if gui.view_mode == "3D" and model is not None and model.crg is not None:
                 from simulator.crg import Road
 
-                crg = config.model.crg
+                crg = model.crg
                 road = stack.enter_context(closing(Road(crg.road_file, crg.library)))
             window = TelemetryDashboard(
                 subscriber, history, refresh_rate=gui.refresh_rate, track=track, model=model,
                 walls=walls, show_collision_box=gui.show_collision_box,
-                view_mode=gui.view_mode, vehicle_height=gui.vehicle_height, mesh_path=gui.mesh_path,
-                mesh_wheelbase=gui.mesh_wheelbase, mesh_front_axle_x=gui.mesh_front_axle_x,
-                mesh_ground_offset=gui.mesh_ground_offset, mesh_com_z=gui.mesh_com_z,
+                view_mode=gui.view_mode, vehicle_height=visual.vehicle_height, mesh_path=visual.mesh_path,
+                mesh_wheelbase=visual.mesh_wheelbase, mesh_front_axle_x=visual.mesh_front_axle_x,
+                mesh_ground_offset=visual.mesh_ground_offset, mesh_com_z=visual.mesh_com_z,
                 road=road, road_color=gui.road_color, road_wireframe=gui.road_wireframe,
                 road_spacing=(gui.road_spacing_u, gui.road_spacing_v),
                 residual_scales=(gui.residual_sigma_u, gui.residual_sigma_v),

@@ -44,6 +44,42 @@ class VehicleModelTests(TestCase):
         with self.assertRaises(TypeError):
             model.reference_points.rear_axle[0] = -4
 
+    def test_model_paths_are_relative_to_the_selected_profile(self):
+        folder = self.directory / "vehicle"
+        folder.mkdir()
+        self.write(self.model | {
+            "fmu_path": "car.fmu",
+            "crg": {"road_file": "../road.crg", "library": "lib/grid.so"},
+            "external_resources": {"working_directory": "runtime", "tire_directory": "tires"},
+            "visualization": {"vehicle_height": 1.3, "mesh_path": "cad/body.obj", "mesh_com_z": -.1},
+        }, folder / "model.yaml")
+        config = load_config(self.write({"model": {"model_file": "vehicle/model.yaml"}}))
+        model = load_model(config.model.model_file)
+        self.assertEqual(model.fmu_path, folder / "car.fmu")
+        self.assertEqual(model.crg.road_file, self.directory / "road.crg")
+        self.assertEqual(model.crg.library, folder / "lib/grid.so")
+        self.assertEqual(model.external_resources.working_directory, folder / "runtime")
+        self.assertEqual(model.external_resources.tire_directory, folder / "tires")
+        self.assertEqual(model.visualization.mesh_path, folder / "cad/body.obj")
+        self.assertEqual(model.visualization.mesh_com_z, -.1)
+        self.assertEqual(model.visualization.vehicle_height, 1.3)
+
+    def test_optional_sections_and_invalid_profile_fields(self):
+        model = load_model(self.write(self.model | {"fmu_path": "single.fmu"}))
+        self.assertIsNone(model.crg)
+        self.assertIsNone(model.external_resources.tire_directory)
+        self.assertIsNone(model.external_resources.working_directory)
+        self.assertIsNone(model.visualization.mesh_path)
+        for changes, message in (
+            ({"fmu_path": ""}, "fmu_path"),
+            ({"crg": {"road_file": "road.crg", "library": "grid.so", "tire_directory": "t"}}, "crg.tire_directory"),
+            ({"external_resources": {"tire_directory": 2}}, "external_resources.tire_directory"),
+            ({"visualization": {"mesh_wheelbase": 0}}, "positive"),
+            ({"visualization": {"mesh_com_z": float("inf")}}, "finite"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
+                load_model(self.write(self.model | changes))
+
     def test_missing_and_unknown_fields(self):
         for section in self.model:
             with self.subTest(section=section), self.assertRaisesRegex(ValueError, f"Missing.*model.{section}"):

@@ -11,7 +11,7 @@ import numpy as np
 from collision_engine import CollisionLoads, RectangleBody
 from configuration import CollisionConfig, OpponentConfig, OpponentsConfig, load_config
 from controllers import VehicleCommand
-from models.model import CollisionBox, FMUInput
+from models.model import CollisionBox, ExternalResources, FMUInput
 from scenarios.opponents import OpponentTrajectory
 from simulator import vehicle_run
 
@@ -35,6 +35,16 @@ def outputs(speed=10):
 
 
 class OpponentTests(TestCase):
+    def test_opponents_without_collision_file_and_conflicting_sources(self):
+        with TemporaryDirectory() as root:
+            config = Path(root) / "simulation.yaml"
+            config.write_text("opponents: {enabled: true}\n")
+            self.assertTrue(load_config(config).collision.opponents.enabled)
+            config.with_name("contact.yaml").write_text("opponents: {enabled: false}\n")
+            config.write_text("collision_file: contact.yaml\nopponents: {enabled: true}\n")
+            with self.assertRaisesRegex(ValueError, "Define opponents only"):
+                load_config(config)
+
     def test_external_configuration_and_invalid_entries(self):
         with TemporaryDirectory() as root:
             config = Path(root) / "simulation.yaml"
@@ -118,7 +128,9 @@ class OpponentTests(TestCase):
 
     def test_runtime_changes_apply_per_fmu_step_and_disabled_matches_baseline(self):
         bindings = vehicle_run.COLLISION_PORTS
-        model = SimpleNamespace(collision_box=BOX, fmu_inputs=tuple(FMUInput(n, "Real", 0) for n in bindings))
+        model = SimpleNamespace(
+            fmu_path="test.fmu", external_resources=ExternalResources(), crg=None,
+            collision_box=BOX, fmu_inputs=tuple(FMUInput(n, "Real", 0) for n in bindings))
         scenario = track([0, 20], [0, 0])
         scenario.hard_right = ([0, 20, 20, 0], [-.75, -.75, 4, 4])
 
@@ -131,7 +143,7 @@ class OpponentTests(TestCase):
             with (patch.object(vehicle_run, "FMUWrapper", return_value=fmu),
                   patch.object(vehicle_run, "load_model", return_value=model)):
                 vehicle_run.run_vehicle(
-                    controller, path, archive="test.fmu", model_file="model.yaml", duration=.003,
+                    controller, path, model_file="model.yaml", duration=.003,
                     fmu_step=.001, controller_period=.001, track=scenario, opponent_control=control,
                     collision=CollisionConfig(enabled=True, opponents=opponents, **SETTINGS),
                     telemetry_callback=publisher,
@@ -181,6 +193,7 @@ class OpponentTests(TestCase):
         fmu.step.return_value = .1
         controller = Mock(compute=Mock(return_value=VehicleCommand(0, 0, 0)))
         model = SimpleNamespace(
+            fmu_path="test.fmu", external_resources=ExternalResources(), crg=None,
             collision_box=BOX,
             fmu_inputs=tuple(FMUInput(name, "Real", 0) for name in vehicle_run.COLLISION_PORTS),
         )
@@ -206,13 +219,13 @@ class OpponentTests(TestCase):
         with TemporaryDirectory() as root:
             directory = Path(root)
             simulation = directory / "simulation.yaml"
-            simulation.write_text("collision_file: collision.yaml\n")
+            (directory / "collision.yaml").write_text("enabled: true\n")
             entries = "".join(
                 f"    - {{name: {p.name}, initial_s: {p.initial_s}, speed: {p.speed}, "
                 f"lateral_offset: {p.lateral_offset}}}\n"
                 for p in configured
             )
-            (directory / "collision.yaml").write_text("opponents:\n  enabled: true\n  vehicles:\n" + entries)
+            simulation.write_text("collision_file: collision.yaml\nopponents:\n  enabled: true\n  vehicles:\n" + entries)
             collision = load_config(simulation).collision
             self.assertEqual(collision.opponents.vehicles, configured)
             with (patch.object(vehicle_run, "FMUWrapper", return_value=fmu),
@@ -220,7 +233,7 @@ class OpponentTests(TestCase):
                   patch.object(vehicle_run, "OpponentTrajectory", return_value=solver_trajectory),
                   patch.object(vehicle_run, "resolve_collision", wraps=vehicle_run.resolve_collision) as solve):
                 vehicle_run.run_vehicle(
-                    controller, directory / "run.csv", archive="test.fmu", model_file="model.yaml",
+                    controller, directory / "run.csv", model_file="model.yaml",
                     duration=9 * dt, fmu_step=dt, controller_period=dt, track=scenario,
                     collision=collision, telemetry_callback=publish, opponent_control=control,
                 )

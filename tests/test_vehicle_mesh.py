@@ -33,3 +33,31 @@ class VehicleMeshTests(TestCase):
             paint = parts["CAR", "paint #1"]
             np.testing.assert_allclose(paint.color, [1, 0, 0, .5])
             np.testing.assert_allclose(paint.normals[0, 0], [0, 0, 1])
+
+    def test_sedan_wheels_and_material_relative_texture(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "car body.obj"
+            materials = root / "materials"
+            textures = materials / "textures"
+            textures.mkdir(parents=True)
+            image = textures / "rim color.ppm"
+            image.write_bytes(b"P6\n1 1\n255\n\xff\x00\x00")
+            (materials / image.name).touch()  # A basename match must not override the map.
+            (materials / "car body.mtl").write_text(
+                "newmtl Tire\nKd 0 0 0\nnewmtl rim\nmap_Kd textures/rim color.ppm\n"
+            )
+            with path.open("w") as stream:
+                stream.write("mtllib materials/car body.mtl\nvn 0 1 0\nvt 0.25 0.75\n")
+                for x, z in ((1, 2), (-1, 2), (1, -2), (-1, -2)):
+                    stream.write(f"v {x} 0 {z-1}\nv {x} 0 {z+1}\nv {x} 1 {z}\n")
+                for obj, material in (("Tire", "Tire"), ("Wheel", "rim")):
+                    stream.write(f"o {obj}\nusemtl {material}\n")
+                    for i in range(1, 13, 3):
+                        stream.write(f"f {i}/1/1 {i+1}/1/1 {i+2}/1/1\n")
+            _, parts = load_vehicle_mesh(path, 3, 1.8, 0, -.3)
+            for wheel in WHEEL_GROUPS:
+                rim = parts[wheel, "rim"]
+                self.assertEqual(rim.texture, image)
+                np.testing.assert_array_equal(rim.uv[0, 0], [.25, .75])
+                np.testing.assert_array_equal(rim.faces, parts[wheel, "TYRE"].faces)

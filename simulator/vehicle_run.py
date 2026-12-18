@@ -1,16 +1,16 @@
-from contextlib import nullcontext
-from dataclasses import replace
+from contextlib import chdir, nullcontext
+from pathlib import Path
 from math import atan2, isfinite
 
 from collision_engine import ContactProperties, RectangleBody, resolve_collision
 from communication.messages import POSE_HEIGHT, POSE_ROTATION
 from configuration import CollisionConfig, PlanarPose
 from models import load_model
+from models.model import ExternalResources, FMUInput
 from scenarios.collision_walls import CollisionWalls
 from scenarios.opponents import OpponentTrajectory
 from scenarios.projection import TrackProjection
 
-from .crg import Initializer, POSE_KEYS
 from .csv_logging import load_logging_config
 from .fmu_wrapper import FMUWrapper, InvalidFMUState
 from .position_reset import PositionReset
@@ -132,17 +132,27 @@ def _collision_inputs(values, box, walls, contact_height_offset=0.0, *, opponent
 
 
 def run_vehicle(
-    controller, csv_file, *, archive, duration, fmu_step, controller_period, initial_pose=None,
+    controller, csv_file, *, archive=None, duration, fmu_step, controller_period, initial_pose=None,
     telemetry_callback=None, logging=None, real_time=False, tracking_projection=None, startup_command=None,
-    model_file=None, crg=None, track=None, collision=CollisionConfig(), publish_pose_3d=False,
+    model_file=None, track=None, collision=CollisionConfig(), publish_pose_3d=False,
     opponent_control=None, enable_position_reset=False,
 ):
     logging = logging or load_logging_config(None, fmu_step)
     model = load_model(model_file) if model_file is not None else None
+    if model is not None:
+        if archive is not None:
+            raise ValueError("Provide either a model_file or a standalone archive")
+        archive = model.fmu_path
+    if archive is None:
+        raise ValueError("Select model.model_file with an fmu_path in model.yaml")
+    resources = model.external_resources if model is not None else ExternalResources()
+    crg = model.crg if model is not None else None
     if crg is not None:
-        if model is None:
-            raise ValueError("CRG initialization requires a model")
-        initializer = Initializer(crg, model.crg_calibration)
+        from .crg import Initializer, POSE_KEYS
+
+        if initial_pose is None:
+            raise ValueError("model.crg requires initial_pose")
+        initializer = Initializer(crg, model.crg_calibration, resources)
         mapping = model.crg_calibration.parameters
         pose_names = tuple(mapping[key] for key in POSE_KEYS)
         restart = {mapping["velocity"]: 0.0, mapping["gear"]: 1}
@@ -152,14 +162,24 @@ def run_vehicle(
         restart = {"vehicle.v_start": 0.0, "vehicle.initialGear": 1}
 
     inputs = model.fmu_inputs if model is not None else None
-    collision_ports = {spec.name for spec in inputs or () if spec.name in COLLISION_PORTS}
-    if collision_ports:
-        if any(spec.type != "Real" or spec.command is not None
-               for spec in inputs if spec.name in collision_ports):
-            raise ValueError("Collision load ports must be Real inputs reserved for collision loads")
-        inputs = tuple(replace(spec, default=0.0) if spec.name in collision_ports else spec for spec in inputs)
-    with initializer as parameters_for:
-        fmu = FMUWrapper(archive, initial_parameters=parameters_for(initial_pose), inputs=inputs)
+    # Some exports open embedded relative filenames at initialization and reset.
+    working = resources.working_directory
+    directory = chdir(working) if working is not None else nullcontext()
+    csv_file = Path(csv_file).absolute()
+    with directory, initializer as parameters_for:
+        fmu = FMUWrapper(archive, initial_parameters=parameters_for(initial_pose))
+        mapped = {spec.name: spec for spec in inputs or () if spec.name in COLLISION_PORTS}
+        zero_loads = {name: 0.0 for name in COLLISION_PORTS if fmu.has_input(name, "Real")}
+        if collision.enabled:
+            missing = [name for name in COLLISION_PORTS if name not in mapped or name not in zero_loads]
+            if missing:
+                raise ValueError("Collision response requires all three force and all three torque inputs. "
+                                 "Missing model mappings or Real FMU inputs: " + ", ".join(missing))
+            if any(spec.type != "Real" or spec.command is not None for spec in mapped.values()):
+                raise ValueError("Collision load ports must be Real inputs reserved for collision loads")
+        # Set existing loads once at initialization and on every restart, even without mappings.
+        ordinary = tuple(spec for spec in inputs or () if spec.name not in mapped)
+        fmu.configure_inputs(ordinary + tuple(FMUInput(name, "Real", 0.0) for name in zero_loads))
         if enable_position_reset and not all(
             fmu.has_initial_parameter(name) for name in pose_names
         ):
@@ -174,25 +194,21 @@ def run_vehicle(
         telemetry_signals.update(pose_signals)
         opponents = collision.opponents
         enabled = opponents.enabled
-        can_run_opponents = bool(opponents.vehicles and (enabled or opponent_control is not None))
+        can_run_opponents = collision.enabled and bool(opponents.vehicles and (enabled or opponent_control is not None))
         box = model.collision_box if model is not None else None
         if can_run_opponents and track is None:
             raise ValueError("Opponents require a configured track reference")
-        walls = CollisionWalls.from_track(track, collision) if collision_ports else None
-        zero_loads = dict.fromkeys(collision_ports, 0.0)
+        walls = CollisionWalls.from_track(track, collision) if collision.enabled else None
         step_inputs = None
         step_output_names = ()
         trajectory = None
         if walls is not None or can_run_opponents:
-            if collision_ports != set(COLLISION_PORTS):
-                raise ValueError("Collision response requires all three force and all three torque inputs")
             if box is None:
                 raise ValueError("Collision response requires a configured vehicle collision_box")
             step_output_names = _COLLISION_STATE
             fmu.prepare_outputs(step_output_names)
         if can_run_opponents:
             trajectory = OpponentTrajectory(track, box)
-        contact_settings = collision.contact_properties
         bodies_time, bodies = None, ()
 
         def opponent_bodies(elapsed):
@@ -211,7 +227,9 @@ def run_vehicle(
             nonlocal enabled
             enabled = opponent_control.receive(enabled)
 
-        if collision_ports:
+        if collision.enabled:
+            contact_settings = collision.contact_properties
+
             def step_inputs(elapsed, values):
                 if trajectory is not None and opponent_control is not None and not enable_position_reset:
                     poll_runtime()
@@ -220,7 +238,7 @@ def run_vehicle(
                     return zero_loads
                 return _collision_inputs(values, box, walls, collision.contact_height_offset,
                                          opponents=active_bodies, contact_settings=contact_settings)
-        bindings = tuple((spec.name, spec.command) for spec in inputs or () if spec.command is not None)
+        bindings = tuple((spec.name, spec.command) for spec in ordinary if spec.command is not None)
 
         def command_inputs(command):
             return {name: value for name, field in bindings if (value := getattr(command, field)) is not None}
@@ -249,7 +267,7 @@ def run_vehicle(
                         parameters[name] = value
                 return parameters
 
-            reset_inputs = {name: 0.0 for name in COLLISION_PORTS if name in zero_loads or fmu.has_input(name)}
+            reset_inputs = zero_loads.copy()
             for name, command in bindings:
                 reset_inputs[name] = 1 if command == "gear" else 0.0
             if fmu.has_input("gear"):

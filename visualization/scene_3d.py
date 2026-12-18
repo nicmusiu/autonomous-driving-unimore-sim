@@ -16,7 +16,7 @@ from communication.messages import FRONT_WHEEL_STEERING, POSE_HEIGHT, POSE_ROTAT
 from .dynamics import valid
 from .road_item import RoadItem
 from .road_surface import line_segments, overview_bounds, sample_surface, wall_segments
-from .vehicle_mesh import BODY_GROUPS, DEFAULT_MESH, WHEEL_GROUPS, load_vehicle_mesh
+from .vehicle_mesh import BODY_GROUPS, WHEEL_GROUPS, load_vehicle_mesh
 
 _BOX_EDGES = (0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7)
 
@@ -197,8 +197,10 @@ class Scene3D(GLViewWidget):
         mesh_ground_z = ground_z if mesh_ground_offset is None else -mesh_ground_offset
         length = wheelbase if mesh_wheelbase is None else mesh_wheelbase
         front_x = front_axle_x if mesh_front_axle_x is None else mesh_front_axle_x
+        if mesh_path is None:
+            raise ValueError("3D view requires visualization.mesh_path in model.yaml")
         vertices, groups = load_vehicle_mesh(
-            DEFAULT_MESH if mesh_path is None else mesh_path,
+            mesh_path,
             length, front_x,
             axle_center_y,
             mesh_ground_z,
@@ -253,7 +255,10 @@ class Scene3D(GLViewWidget):
             elif model is not None:
                 front = index < 2
                 axle = model.reference_points.front_axle if front else model.reference_points.rear_axle
-                track_width = model.geometry.front_track if front else model.geometry.rear_track
+                visual = model.visualization
+                track_width = visual.mesh_front_track if front else visual.mesh_rear_track
+                if track_width is None:
+                    track_width = model.geometry.front_track if front else model.geometry.rear_track
                 mount.setY(axle[1] - model.reference_points.center_of_mass[1] + side * track_width / 2)
             tire_bottoms.append(float(points[:, :, 2].min()) + mount.z() - pivot.z())
             item = wheel_items[name] if name in wheel_items else self._vehicle_mesh[name]
