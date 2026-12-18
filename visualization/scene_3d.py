@@ -16,7 +16,7 @@ from communication.messages import FRONT_WHEEL_STEERING, POSE_HEIGHT, POSE_ROTAT
 from .dynamics import valid
 from .road_item import RoadItem
 from .road_surface import line_segments, overview_bounds, sample_surface, wall_segments
-from .vehicle_mesh import BODY_GROUPS, WHEEL_GROUPS, load_vehicle_mesh
+from .vehicle_mesh import BODY_GROUPS, WHEEL_GROUPS, load_vehicle_mesh, steering_wheel_frame
 
 _BOX_EDGES = (0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7)
 
@@ -207,6 +207,12 @@ class Scene3D(GLViewWidget):
         )
         self._vehicle = GLGraphicsItem()
         self._vehicle_mesh = {}
+        self._steering_wheel = None
+        frame = steering_wheel_frame(vertices, groups)
+        if frame is not None:
+            self._steering_wheel = GLGraphicsItem(parentItem=self._vehicle)
+            self._steering_pivot, self._steering_axis = (QVector3D(*vector) for vector in frame)
+            self._steering_ratio = model.steering.ratio if model is not None else None
         wheel_items = {}
         self._images = {}
         for (group, material), part in groups.items():
@@ -225,7 +231,9 @@ class Scene3D(GLViewWidget):
                     attrs[:, :, 2:] = (-1, color[3])
                     data.setVertexColors(attrs, indexed="faces")
             parent = self._vehicle
-            if group in WHEEL_GROUPS and material:
+            if group == "Steering_Wheel":
+                parent = self._steering_wheel
+            elif group in WHEEL_GROUPS and material:
                 if group not in wheel_items:
                     wheel_items[group] = GLGraphicsItem(parentItem=self._vehicle)
                 parent = wheel_items[group]
@@ -389,7 +397,7 @@ class Scene3D(GLViewWidget):
                     if valid(step):
                         self._wheel_spin[index] = remainder(self._wheel_spin[index] + remainder(step, tau), tau)
 
-    def _place_wheels(self, signals):
+    def _place_wheels(self, signals, command=None):
         steering = [signals.get(key) for key in FRONT_WHEEL_STEERING]
         for (item, pivot, mount), spin, angle in zip(
             self._wheels, self._wheel_spin, (*steering, None, None), strict=True,
@@ -402,6 +410,18 @@ class Scene3D(GLViewWidget):
             transform.translate(-pivot)
             item.setTransform(transform)
 
+        if self._steering_wheel is not None:
+            angle = command.steering if command is not None else None
+            if not valid(angle):
+                measured = [value for value in steering if valid(value)]
+                angle = (self._steering_ratio * sum(measured) / len(measured)
+                         if measured and self._steering_ratio is not None else 0.0)
+            transform = QMatrix4x4()
+            transform.translate(self._steering_pivot)
+            transform.rotate(degrees(remainder(angle, tau)), self._steering_axis)
+            transform.translate(-self._steering_pivot)
+            self._steering_wheel.setTransform(transform)
+
     def place_vehicle(self, sample):
         signals = sample.additional_signals or {}
         position = (sample.position_x, sample.position_y, signals.get(POSE_HEIGHT))
@@ -413,7 +433,7 @@ class Scene3D(GLViewWidget):
         self._vehicle.setTransform(QMatrix4x4(
             *rotation[:3], x, *rotation[3:6], y, *rotation[6:], z, 0, 0, 0, 1,
         ))
-        self._place_wheels(signals)
+        self._place_wheels(signals, sample.applied_command)
         self._vehicle.show()
         if self._camera_mode == "follow":
             center = QVector3D(x, y, z)

@@ -77,6 +77,26 @@ class MeshPart:
     uv: np.ndarray | None = None
 
 
+def steering_wheel_frame(vertices, groups):
+    """Fit the cabin rim in registered chassis coordinates, excluding the recessed hub."""
+    faces = [part.faces for (name, _), part in groups.items() if name == "Steering_Wheel"]
+    if not faces:
+        return None
+    points = vertices[np.unique(np.concatenate(faces))]
+    # Sample the outer edge as viewed by the driver along the chassis X axis.
+    angles = np.arange(64) * (2 * np.pi / 64)
+    directions = np.stack((np.zeros_like(angles), np.cos(angles), np.sin(angles))).astype(np.float32)
+    # Refine the silhouette once in the tilted rim plane so the thickness
+    # of the grip does not bias the axis toward the chassis X axis.
+    for _ in range(2):
+        rim = points[(points @ directions).argmax(axis=0)]
+        axis = np.linalg.eigh(np.cov(rim.T))[1][:, 0].astype(np.float32)
+        directions -= np.outer(axis, axis @ directions)
+    center = (rim.min(axis=0) + rim.max(axis=0)) / 2
+    # Point toward the driver for positive counterclockwise steering.
+    return center, -axis if axis[0] > 0 else axis
+
+
 def _materials(path):
     properties = {}
     for line in path.read_text().splitlines():

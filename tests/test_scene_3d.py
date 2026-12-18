@@ -55,6 +55,41 @@ class Scene3DTests(TestCase):
                          sum(rotation, ()))
         return decoded
 
+    def test_cabin_wheel_follows_command_then_road_angles(self):
+        from PySide6.QtGui import QVector3D
+        from communication.messages import CommandSample
+        from visualization.scene_3d import Scene3D
+        from visualization.vehicle_mesh import MeshPart, load_vehicle_mesh
+
+        vertices, groups = load_vehicle_mesh(self.mesh_path, 3, 1, 0, 0)
+        center = np.array([1., .4, .9])
+        up = np.array([.6, 0, .8])
+        angles = np.arange(64) * (2 * pi / 64)
+        rim = center + .2 * (np.outer(np.cos(angles), up) + np.outer(np.sin(angles), [0, 1, 0]))
+        ids = np.arange(64, dtype=np.uint32) + len(vertices)
+        faces = np.column_stack((ids, np.roll(ids, 1), np.roll(ids, 2)))
+        groups["Steering_Wheel", "rim"] = MeshPart(faces[:32])
+        groups["Steering_Wheel", "trim"] = MeshPart(faces[32:])
+        groups["Steering_Column", "fixed"] = MeshPart(faces[:1])
+        with patch("visualization.scene_3d.load_vehicle_mesh", return_value=(np.vstack((vertices, rim)), groups)):
+            scene = Scene3D(None, None, self.model, 1.2, mesh_path=self.mesh_path)
+        self.addCleanup(scene.close)
+        for part in ("rim", "trim"):
+            self.assertIs(scene._vehicle_mesh["Steering_Wheel", part].parentItem(), scene._steering_wheel)
+        self.assertIs(scene._vehicle_mesh["Steering_Column", "fixed"].parentItem(), scene._vehicle)
+        sample = self.sample(((1, 0, 0), (0, 1, 0), (0, 0, 1)))
+        ratio = self.model.steering.ratio
+        for command, road, angle in ((pi / 2, [-.1, -.2], pi / 2), (0, [.1, .2], 0),
+                                     (None, [-.1, -.2], -.15 * ratio), (None, [.1], .1 * ratio),
+                                     (None, [], 0)):
+            signals = {**sample.additional_signals, **dict(zip(FRONT_WHEEL_STEERING, road))}
+            applied = None if command is None else CommandSample(0, 0, command)
+            scene.place_vehicle(replace(sample, applied_command=applied, additional_signals=signals))
+            transform = scene._steering_wheel.transform()
+            np.testing.assert_allclose(transform.map(QVector3D(*center)).toTuple(), center, atol=1e-6)
+            np.testing.assert_allclose(transform.mapVector(QVector3D(*up)).toTuple(),
+                                       up * cos(angle) + [0, sin(angle), 0], atol=1e-6)
+
     def test_educational_track_only_moves_wheels_laterally(self):
         from visualization.scene_3d import Scene3D
 
