@@ -242,6 +242,23 @@ class Scene3DTests(TestCase):
         for item, _, _ in scene._wheels:
             self.assertEqual(item.transform().mapVector(QVector3D(1, 0, 0)), QVector3D(1, 0, 0))
 
+    def test_sound_control_in_both_viewports(self):
+        from visualization.dashboard import TelemetryDashboard
+        from visualization.telemetry_buffer import TelemetryBuffer
+
+        for mode in ("2D", "3D"):
+            with self.subTest(mode=mode):
+                audio = Mock()
+                window = TelemetryDashboard(Mock(), TelemetryBuffer(), view_mode=mode,
+                                            mesh_path=self.mesh_path, audio=audio)
+                self.addCleanup(window.close)
+                window._timer.stop()
+                self.assertFalse(window._sound_checkbox.isChecked())
+                window._sound_checkbox.click()
+                audio.set_enabled.assert_called_once_with(True)
+                window._sound_checkbox.click()
+                audio.set_enabled.assert_called_with(False)
+
     def test_position_reset_button_and_pose_history_in_both_viewports(self):
         from communication.opponent_control import FMU_WAITING, RESET_ATTEMPT, RESET_FAILED
         from visualization.dashboard import TelemetryDashboard

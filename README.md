@@ -53,6 +53,7 @@ Edit [config/simulation.yaml](config/simulation.yaml) to select a run. Relative 
 | `opponents` | Initial activation and vehicle list for kinematic ghosts. |
 | `collision` | Wall and opponent contact settings. |
 | `gui.view_mode` | `"2D"` (default) or `"3D"`. Ego and opponents share this mesh. Set `gui.show_collision_box` to display collision outlines. |
+| `audio.enabled` | Initial **Engine sound** checkbox state (default `false`). |
 | `telemetry` | `enabled`, `endpoint`, optional `control_bind_endpoint` and `control_connect_endpoint` |
 | `gui` | `refresh_rate` in Hz, `history_size` in received samples |
 
@@ -70,6 +71,21 @@ In `config/simulation.yaml`, set `opponents.enabled: true` to start with ghosts 
 For live control, run both processes with the same simulation YAML, enable telemetry, and set `telemetry.control_bind_endpoint` (the example uses loopback port 5557). Use `telemetry.control_connect_endpoint` for a remote GUI or wildcard bind. Existing configurations can still use `opponents.control_endpoint`. The **Enable opponents** checkbox takes effect at an FMU step boundary and applies to both viewports and collision detection. Wall settings are independent.
 
 **Reset position** reinitializes ego at standstill in first gear on the nearest reference segment, using the last valid CoM and tracking station. It uses the same GUI control endpoint as the opponent checkbox and is available with or without opponents. Simulation time and opponent motion are preserved. If the simulator stops with an FMI error during driving, use the button to retry reinitialization and resume.
+
+## Engine sound
+
+Install the optional audio backend with `python -m pip install -e ".[gui,audio]"`. On Linux, provide the PortAudio runtime (e.g. `libportaudio2`). Start the dashboard with the same configuration as the simulator and telemetry enabled. Toggle **Engine sound** in either viewport, or set `audio.enabled: true` in the simulation YAML to start with sound.
+
+The A2RL profile uses the following section in its local `model.yaml`.
+
+```yaml
+audio:
+  engine_path: assets/427073__dannaye__exhaust.wav
+  reference_rpm: 1000
+  volume: 0.3
+```
+
+The PCM WAV path resolves from the profile directory. Set `reference_rpm` to the speed at which the recording plays at its original pitch (positive, default 1000). The recording has no RPM tag, so this is an estimate. Volume is a linear gain from 0 to 1 (default 0.3). Leave out the entire section for a silent model such as the educational profile. A missing file, backend or output device disables sound for that session and logs a warning. The headless simulator needs no audio installation.
 
 ## Run
 

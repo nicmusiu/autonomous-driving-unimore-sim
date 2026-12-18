@@ -92,6 +92,13 @@ class Visualization:
 
 
 @dataclass(frozen=True)
+class EngineSound:
+    engine_path: Path
+    reference_rpm: float = 1000.0
+    volume: float = 0.3
+
+
+@dataclass(frozen=True)
 class ModelData:
     """Static vehicle parameters in SI units, with chassis-local reference points."""
 
@@ -108,3 +115,4 @@ class ModelData:
     crg: CRGConfig | None = None
     external_resources: ExternalResources = ExternalResources()
     visualization: Visualization = Visualization()
+    audio: EngineSound | None = None

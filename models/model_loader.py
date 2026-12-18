@@ -6,7 +6,7 @@ from yaml_config import read_yaml
 
 from .model import (
     CRGCalibration, CollisionBox, FMUInput, MassProperties, ModelData, ReferencePoints, SteeringParameters, TireParameters,
-    CRGConfig, ExternalResources, VehicleGeometry, Visualization,
+    CRGConfig, EngineSound, ExternalResources, VehicleGeometry, Visualization,
 )
 
 
@@ -146,6 +146,20 @@ def _resources(data, base):
     return crg, external
 
 
+def _audio(data, base):
+    if data is None:
+        return None
+    settings = _object(data, EngineSound, "audio")
+    path = _path(base, settings["engine_path"], "audio.engine_path")
+    rpm = _number(settings.get("reference_rpm", EngineSound.reference_rpm), "audio.reference_rpm")
+    volume = _number(settings.get("volume", EngineSound.volume), "audio.volume")
+    if rpm <= 0:
+        raise ValueError("audio.reference_rpm must be positive")
+    if not 0 <= volume <= 1:
+        raise ValueError("audio.volume must be between 0 and 1")
+    return EngineSound(path, rpm, volume)
+
+
 def _visualization(data, base):
     settings = _object(data, Visualization, "visualization")
     values = {}
@@ -199,6 +213,7 @@ def load_model(path) -> ModelData:
             box = _numbers(box, CollisionBox, "collision_box", signed=("offset_x", "offset_y"))
         return ModelData(name, geometry, mass, points, steering, tires, inputs, box,
                          crg_calibration=_crg_calibration(data.get("crg_calibration")), fmu_path=archive,
-                         crg=crg, external_resources=resources, visualization=visualization)
+                         crg=crg, external_resources=resources, visualization=visualization,
+                         audio=_audio(data.get("audio"), base))
     except (OSError, ValueError) as error:
         raise ValueError(f"Invalid vehicle model {path}: {error}") from error

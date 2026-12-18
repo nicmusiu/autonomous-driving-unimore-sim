@@ -66,6 +66,17 @@ class VehicleModelTests(TestCase):
         self.assertEqual(model.visualization.mesh_com_z, -.1)
         self.assertEqual(model.visualization.vehicle_height, 1.3)
 
+    def test_optional_engine_recording(self):
+        self.assertIsNone(load_model(self.write(self.model)).audio)
+        settings = {"engine_path": "assets/idle.wav"}
+        audio = load_model(self.write(self.model | {"audio": settings})).audio
+        self.assertEqual(audio.engine_path, self.directory / "assets/idle.wav")
+        self.assertEqual((audio.reference_rpm, audio.volume), (1000, .3))
+        for key, invalid in (("engine_path", ""), ("reference_rpm", 0), ("volume", 1.1),
+                             ("volume", -1), ("volume", True)):
+            with self.subTest(key=key, invalid=invalid), self.assertRaisesRegex(ValueError, "audio"):
+                load_model(self.write(self.model | {"audio": settings | {key: invalid}}))
+
     def test_optional_sections_and_invalid_profile_fields(self):
         model = load_model(self.write(self.model | {"fmu_path": "single.fmu"}))
         self.assertIsNone(model.crg)

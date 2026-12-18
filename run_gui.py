@@ -55,6 +55,12 @@ def main():
 
                 crg = model.crg
                 road = stack.enter_context(closing(Road(crg.road_file, crg.library)))
+            audio = None
+            if model is not None and model.audio is not None:
+                from audio.playback import EngineAudio
+
+                audio = EngineAudio(model.audio, gui.stale_after)
+                stack.callback(audio.close)
             window = TelemetryDashboard(
                 subscriber, history, refresh_rate=gui.refresh_rate, track=track, model=model,
                 walls=walls, show_collision_box=gui.show_collision_box,
@@ -65,7 +71,7 @@ def main():
                 road_spacing=(gui.road_spacing_u, gui.road_spacing_v),
                 residual_scales=(gui.residual_sigma_u, gui.residual_sigma_v),
                 residual_range_mm=gui.residual_range_mm,
-                opponent_control=control,
+                opponent_control=control, audio=audio, audio_enabled=config.audio.enabled,
             )
             window.show()
             return app.exec()

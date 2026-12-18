@@ -273,6 +273,14 @@ class ModelConfig:
 
 
 @dataclass(frozen=True)
+class AudioConfig:
+    enabled: bool = False
+
+    def __post_init__(self):
+        _boolean("audio.enabled", self.enabled)
+
+
+@dataclass(frozen=True)
 class Configuration:
     simulation: SimulationConfig = SimulationConfig()
     initial_pose: PlanarPose | ReferencePose | None = None
@@ -282,6 +290,7 @@ class Configuration:
     scenario: ScenarioConfig | None = None
     model: ModelConfig | None = None
     collision: CollisionConfig = CollisionConfig()
+    audio: AudioConfig = AudioConfig()
 
     def runtime_bind_endpoint(self):
         return self.telemetry.control_bind_endpoint or self.collision.opponents.control_endpoint
@@ -382,6 +391,7 @@ def load_config(path=None, *, validate_timing=True):
             scenario,
             model,
             _load_collision(root),
+            AudioConfig(**_object(root.get("audio", {}), "audio", AudioConfig)),
         )
         if validate_timing:
             config.validate_timing()

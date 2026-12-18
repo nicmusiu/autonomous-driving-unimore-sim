@@ -10,11 +10,12 @@ initial_pose:
 
 # Reference trajectory and track boundaries (JSON).
 scenario:
-  track_file: ../scenarios/IMS/center.json
+  # track_file: ../scenarios/IMS/center.json
+  track_file: ../scenarios/YasNorth/race_0m.json
 
 # Select model for simulation and visualization.
 model:
-  model_file: models/educational/model.yaml
+  model_file: models/a2rl/model.yaml
 
 # Execution mode and control tuning. Lookahead is in m and target speed in m/s.
 controller:
@@ -61,8 +62,11 @@ opponents:
     - {name: Ghost 1, initial_s: 200.0, speed: 0.0, lateral_offset: 3.0}
     - {name: Ghost 2, initial_s: 400.0, speed: 0.0, lateral_offset: -1.0}
 
+audio:
+  enabled: true  # Initial Engine sound checkbox in the dashboard.
+
 gui:
-  view_mode: "2D" # 2D, 3D
+  view_mode: "3D" # 2D, 3D
   road_color: residual  # none, standard, absolute, relative, residual
   road_wireframe: false  # overlay CRG triangle edges on a visible surface
   residual_sigma_u: 1.50  # Gaussian longitudinal smoothing [m]

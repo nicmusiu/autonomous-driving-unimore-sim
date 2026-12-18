@@ -40,6 +40,7 @@ class TelemetryDashboard(QWidget):
         walls: WallGeometry | CollisionWalls | None = None, show_collision_box: bool = False,
         view_mode: str = "2D", vehicle_height: float = 1.1, mesh_path=None,
         mesh_wheelbase=None, mesh_front_axle_x=None, mesh_ground_offset=None,
+        audio=None, audio_enabled=False,
         opponent_control=None, road=None, road_color="standard", road_spacing=(0.60, 0.10),
         mesh_com_z=None, residual_scales=(1.5, 0.40), residual_range_mm=30.0, road_wireframe=False,
     ):
@@ -79,6 +80,12 @@ class TelemetryDashboard(QWidget):
         self._status = QLabel()
         header.addWidget(title)
         header.addStretch()
+        self._audio = audio
+        self._sound_checkbox = QCheckBox("Engine sound")
+        self._sound_checkbox.setEnabled(audio is not None)
+        self._sound_checkbox.toggled.connect(self._toggle_sound)
+        self._sound_checkbox.setChecked(audio is not None and audio_enabled)
+        header.addWidget(self._sound_checkbox)
         header.addWidget(self._status)
         layout.addLayout(header)
 
@@ -268,6 +275,12 @@ class TelemetryDashboard(QWidget):
                         poses[index] = pose
         self._scene.place_opponents(poses)
 
+    def _toggle_sound(self, enabled):
+        if self._audio is not None and not self._audio.set_enabled(enabled):
+            self._sound_checkbox.setChecked(False)
+            self._sound_checkbox.setEnabled(False)
+            self._sound_checkbox.setToolTip("Engine sound unavailable. See dashboard log.")
+
     def _refresh(self):
         self._send_opponent_request()
         self._send_position_reset()
@@ -291,7 +304,11 @@ class TelemetryDashboard(QWidget):
         samples = self._history.samples
         latest = samples[-1]
         self._speed_value.setText(f"{speed_kmh(latest.longitudinal_velocity):.1f}")
-        self._rpm_value.setText(f"{engine_rpm(latest.engine_speed):.0f}")
+        rpm = engine_rpm(latest.engine_speed)
+        self._rpm_value.setText(f"{rpm:.0f}")
+        if self._audio is not None:
+            self._audio.update(rpm, latest.sim_time, latest.reset_generation,
+                               paused=bool((latest.additional_signals or {}).get(FMU_WAITING)))
         self._gear_value.setText(str(latest.current_gear))
         self._time_value.setText(f"{latest.sim_time:.3f}")
         dynamics = (

@@ -20,6 +20,14 @@ The four wheel meshes pivot about their OBJ centers. Their lateral positions use
 
 The logging YAML's `optional_telemetry_signals` lists exact FMU variable names, including the two front hub angles. Available signals use the same acquisition timestamps as CSV and are published under their FMU names in `additional_signals`. The CSV column list is independent. A missing steering channel leaves that wheel straight. A missing wheel-speed output is reported as zero.
 
+## Dashboard engine sound
+
+`run_gui.py` owns the optional `audio.playback.EngineAudio` instance and closes it on exit. Both viewports use the same checkbox. The dashboard reuses the displayed engine speed converted from rad/s to RPM and forwards the latest simulation time, reset generation and FMU waiting flag. No extra FMU reads, messages or simulator threads are needed.
+
+On first activation `audio/sample.py` decodes up to eight seconds of PCM once, mixes to mono, removes DC, crossfades the ends over 50 ms and normalizes with peak headroom. It precomputes low-pass versions of the same periodic waveform at octave intervals. The sounddevice callback interpolates between samples and filter levels. `audio/engine.py` integrates the rate sample by sample with a 35 ms smoothing time constant. The target is RPM divided by the profile reference RPM, limited to 32× for the filter bank. Gear changes need no separate event.
+
+The callback reads an immutable target snapshot and checks its own monotonic deadline. Waiting, zero speed, disabling sound, shutdown and expired `gui.stale_after` fade to silence. Duplicate simulation timestamps cannot prolong playback. A new reset generation fades out before restarting the loop. The open stream and prepared sample are reused across checkbox toggles. If the simulator stops publishing, the same stale timeout applies.
+
 ## Extending controllers
 
 A lateral controller implements `compute(sim_time, vehicle_state)` and returns a steering-wheel angle in radians or `None` if no valid target exists. A longitudinal controller implements `compute(vx)`, where `vx` is in m/s, and returns normalized `(throttle, brake)`. The combined controller sets steering and both pedals to zero when lateral returns `None`. A valid zero-angle result still uses longitudinal control.
