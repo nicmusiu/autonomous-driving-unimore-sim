@@ -35,26 +35,24 @@ def outputs(speed=10):
 
 
 class OpponentTests(TestCase):
-    def test_opponents_without_collision_file_and_conflicting_sources(self):
+    def test_opponents_are_top_level(self):
         with TemporaryDirectory() as root:
             config = Path(root) / "simulation.yaml"
             config.write_text("opponents: {enabled: true}\n")
             self.assertTrue(load_config(config).collision.opponents.enabled)
-            config.with_name("contact.yaml").write_text("opponents: {enabled: false}\n")
-            config.write_text("collision_file: contact.yaml\nopponents: {enabled: true}\n")
+            config.write_text("collision: {opponents: {enabled: true}}\n")
             with self.assertRaisesRegex(ValueError, "Define opponents only"):
                 load_config(config)
 
-    def test_external_configuration_and_invalid_entries(self):
+    def test_inline_configuration_and_invalid_entries(self):
         with TemporaryDirectory() as root:
             config = Path(root) / "simulation.yaml"
-            config.write_text("collision_file: contact.yaml\n")
-            collision = config.with_name("contact.yaml")
             entry = "{name: Ghost, initial_s: 3.5, speed: 6, lateral_offset: 0}"
-            prefix = "enabled: true\nopponents:\n  enabled: false\n  vehicles: "
-            collision.write_text(prefix + f"[{entry}]\n")
+            prefix = "collision: {enabled: true, stiffness: 1.5e+5}\nopponents:\n  enabled: false\n  vehicles: "
+            config.write_text(prefix + f"[{entry}]\n")
             loaded = load_config(config)
             self.assertTrue(loaded.collision.enabled)
+            self.assertEqual(loaded.collision.stiffness, 150000)
             self.assertFalse(loaded.collision.opponents.enabled)
             self.assertEqual(loaded.collision.opponents.vehicles, (GHOST,))
             for invalid in (
@@ -62,7 +60,7 @@ class OpponentTests(TestCase):
                 "[{name: Ghost}]", f"[{entry.replace('speed: 6', 'speed: -1')}]",
             ):
                 with self.subTest(invalid=invalid):
-                    collision.write_text(prefix + invalid)
+                    config.write_text(prefix + invalid)
                     with self.assertRaises(ValueError):
                         load_config(config)
 
@@ -219,13 +217,12 @@ class OpponentTests(TestCase):
         with TemporaryDirectory() as root:
             directory = Path(root)
             simulation = directory / "simulation.yaml"
-            (directory / "collision.yaml").write_text("enabled: true\n")
             entries = "".join(
                 f"    - {{name: {p.name}, initial_s: {p.initial_s}, speed: {p.speed}, "
                 f"lateral_offset: {p.lateral_offset}}}\n"
                 for p in configured
             )
-            simulation.write_text("collision_file: collision.yaml\nopponents:\n  enabled: true\n  vehicles:\n" + entries)
+            simulation.write_text("collision: {enabled: true}\nopponents:\n  enabled: true\n  vehicles:\n" + entries)
             collision = load_config(simulation).collision
             self.assertEqual(collision.opponents.vehicles, configured)
             with (patch.object(vehicle_run, "FMUWrapper", return_value=fmu),

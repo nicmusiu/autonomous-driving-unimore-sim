@@ -66,7 +66,7 @@ Index 0 reproduced the prototype values exactly in the order s, w, yaw, height, 
 
 * At index 0 the chassis Z was 3.112892 m and CoM Z 3.423695 m over a 3.087000 m surface. Initial loads were 1645, 1596, 2138 and 2197 N. The 10 s hold with brake 0.01 on each wheel drifted 22 mm. After 1 s settling and 4 s at throttle 0.30, forward speed reached 9.31 m/s and CoM displacement was 19.29 m. Contact Z agreed with independent CRG samples within 0.5 µm at 10 ms intervals.
 * One 4 s simulator run received scripted reset requests at 0.8, 1.6, 2.399 and 3.199 s. The third followed an injected FMI step exception on a real instance. Four real replacements succeeded with positive loads and one dataset open. The test exercised the runtime callback without the dashboard. The failure was injected to make the recovery test repeatable.
-* Pure Pursuit, proportional speed control and automatic gears completed full laps unpaced with telemetry, opponents and walls disabled in temporary test YAML. At 14 m/s target and 4 m lookahead, successive racing-line wraps were approximately 0.72 and 227.68 s. All 238,000 steps completed. At 20 ms acquisition the minimum tire load was 768 N and maximum absolute lateral error 0.927 m. With 8 m lookahead, 20 and 14 m/s target runs also completed laps but logged transient zero wheel loads near station 2520 m in a tight corner. These results do not validate the default 36.67 m/s race settings. A separate 1 s startup smoke test used the configured collision file and default controller settings.
+* Pure Pursuit, proportional speed control and automatic gears completed full laps unpaced with telemetry, opponents and walls disabled in temporary test YAML. At 14 m/s target and 4 m lookahead, successive racing-line wraps were approximately 0.72 and 227.68 s. All 238,000 steps completed. At 20 ms acquisition the minimum tire load was 768 N and maximum absolute lateral error 0.927 m. With 8 m lookahead, 20 and 14 m/s target runs also completed laps but logged transient zero wheel loads near station 2520 m in a tight corner. These results do not validate the default 36.67 m/s race settings. A separate 1 s startup smoke test used the configured collision settings and default controller settings.
 * The synthetic regression suite covers flat and CRG configuration, rotated-plane geometry, unsupported coordinates, cleanup, repeated reset and fault retry. The optional local flat FMU metadata test was skipped because its archive was absent. The real Yas North tests still ran. Dymola's existing Q_FZ1 tire warnings persisted.
 
 ## Cost
@@ -77,7 +77,7 @@ Four alternating pairs of 5 s runs compared this integration with identical six 
 
 ## Repeat the checks
 
-Use the setup above. For another site, change the index below. The standalone validation commands use the same solver and the local A2RL FMU. Full laps use run_simulator.py with a temporary copy of the simulation YAML, the settings listed above, 238 s duration and collision_file omitted. Resolve paths from that copy.
+Use the setup above. For another site, change the index below. The standalone validation commands use the same solver and the local A2RL FMU. Full laps use run_simulator.py with a temporary copy of the simulation YAML, the settings listed above, 238 s duration and the `collision` block omitted. Resolve paths from that copy.
 
 ```sh
 python -B -m prototypes.crg.pose --index 0

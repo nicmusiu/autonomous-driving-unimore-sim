@@ -88,6 +88,7 @@ class Visualization:
     mesh_com_z: float | None = None
     mesh_front_track: float | None = None
     mesh_rear_track: float | None = None
+    sprite_path: Path | None = None
 
 
 @dataclass(frozen=True)

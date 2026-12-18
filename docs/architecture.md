@@ -70,7 +70,15 @@ An optional `command` binds a port to `steering`, `throttle`, `brake`, or `gear`
 
 Chassis axes are +X forward, +Y left and +Z up. Velocity feedback uses the vehicle export's local velocity sensor. The sensor in the four-brake collision export is mounted near the vehicle CoM. The rear axle midpoint is measured from the rear wheel centers. The dashboard shows total center of mass and its trajectory. That point has a physical offset from the chassis origin.
 
-The SVG car is anchored at the CoM and scaled by the configured wheelbase and mean axle track width. Its bodywork and overhangs are illustrative. When no model is configured, the GUI uses illustrative dimensions. If heading is unavailable, the car is hidden and the ego-centric view holds its last valid pose.
+### 2D vehicle sprites
+
+The optional `visualization.sprite_path` resolves relative to the model YAML, like `mesh_path`. At startup the 2D scene decodes the selected PNG once into a premultiplied Qt image. It needs no OBJ, OpenGL viewport or Blender. Restart the GUI after switching profiles. Missing or unreadable sprites use a neutral polygon pointing forward, sized to the collision box when available. Opponents retain their existing outlines.
+
+Both `assets/vehicle_top.png` files are transparent Blender Cycles renders with 1024 pixels of vehicle length and 8 pixels of padding at each end. The orthographic camera looks down chassis −Z, with the nose (+X) to the right and vehicle left (+Y) at the top. Regenerate after changing graphical dimensions or registration. Use the same registered OBJ/MTL geometry and neutral wheel mounts as the 3D viewer, including calibrated hubs for A2RL. Exclude studio planes and use soft neutral lighting without a ground plane.
+
+Preserve three PNG text fields when exporting. `meters_per_pixel` is the orthographic frame width in meters divided by the full image width in pixels. `com_x_px` and `com_y_px` locate the projected chassis-frame CoM from the top left, including padding. For pixel coordinates (u, v), multiply (u − com_x_px, com_y_px − v) by the scale to get local meters. The GUI then applies yaw, world translation and the camera transform. A plain image without scale metadata is assumed tightly cropped and centered on the footprint, with its aspect ratio preserved at the footprint length.
+
+If heading is unavailable, the car is hidden and the ego-centric view holds its last valid pose.
 
 Reference initialization selects the chassis footprint and bearing at a track point. Explicit global poses use the same path. Without a `crg` section in the selected profile, XY and yaw map directly to the legacy flat-road parameters. With [CRG initialization](crg-initialization.md), `run_vehicle` owns one `simulator.crg.Initializer` context. It opens the native dataset and reads the four tire files once. The shared fit projects chassis and contact positions, estimates loaded radii, and returns six road-relative parameters named by `model.yaml`. The prototype CLI uses the same fit. The context releases native resources on return or failure. The scheduler, feedback, CSV acquisition and renderer have no new road queries.
 
@@ -130,7 +138,7 @@ Aliases label the original values and units. In particular, the default `rpm [ra
 
 ## Kinematic opponents
 
-The simulation YAML's `collision_file` points to the wall and contact configuration. The file's `enabled` setting controls both wall and opponent collisions. The top-level `opponents` block in the simulation YAML works independently of `collision_file`. The loader accepts older collision files containing this block and rejects duplicate definitions across both files. `opponents.enabled` sets the initial state for all configured ghost vehicles. Each opponent takes its length, width and CoM-relative center offset from the same model `collision_box` as the FMU vehicle.
+The top-level `collision` block in `config/simulation.yaml` defines wall thickness and shared contact parameters. `collision.enabled` controls physical contact with walls and opponents independently of the top-level `opponents` block. `opponents.enabled` sets the initial state for all configured ghost vehicles. Each opponent takes its length, width and CoM-relative center offset from the same model `collision_box` as the FMU vehicle.
 
 `SimulationEngine` passes elapsed simulation time and fresh FMU outputs to the step-input callback. An opponent's reference station is `initial_s + speed × elapsed_time`, measured on the cumulative chord distances of the reference. The interpolator joins reference points with shared tangents and second derivatives. It applies `lateral_offset` along the left normal and differentiates the interpolated heading and offset position to obtain yaw rate and world velocity. A repeated first point closes the circuit and stations wrap at its length. On open tracks the station clamps to the endpoints. Each run starts again from the configured station and enable state. Reenabling during a run places opponents at the current simulation time.
 

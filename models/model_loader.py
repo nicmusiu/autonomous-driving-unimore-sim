@@ -151,7 +151,7 @@ def _visualization(data, base):
     values = {}
     for key, value in settings.items():
         label = f"visualization.{key}"
-        if key == "mesh_path":
+        if key in ("mesh_path", "sprite_path"):
             values[key] = _path(base, value, label) if value is not None else None
         elif value is not None or key == "vehicle_height":
             values[key] = _number(value, label)

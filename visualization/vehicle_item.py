@@ -1,32 +1,70 @@
-from importlib.resources import files
-from math import degrees, remainder, tau
+import logging
+from math import degrees, isfinite, remainder, tau
 
-from PySide6.QtCore import QByteArray, QRectF
-from PySide6.QtGui import QTransform
-from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 from PySide6.QtWidgets import QGraphicsItem
 
 from models import ModelData
 
 
+def _footprint(model):
+    box = model.collision_box if model else None
+    if box:
+        return QRectF(box.offset_x - box.length / 2, box.offset_y - box.width / 2,
+                      box.length, box.width)
+    if model is None:
+        return QRectF(-2.25, -0.9, 4.5, 1.8)
+    points = model.reference_points
+    com = points.center_of_mass
+    radius = model.tires.unloaded_radius
+    width = max(model.geometry.front_track, model.geometry.rear_track)
+    return QRectF(points.rear_axle[0] - com[0] - radius,
+                  (points.front_axle[1] + points.rear_axle[1]) / 2 - com[1] - width / 2,
+                  model.geometry.wheelbase + 2 * radius, width)
+
+
+def _registration(image, footprint):
+    # Raster rows run toward vehicle right. Chassis +Y points left.
+    if image.text("meters_per_pixel"):
+        scale = float(image.text("meters_per_pixel"))
+        x = float(image.text("com_x_px"))
+        y = float(image.text("com_y_px"))
+        if not (isfinite(scale) and scale > 0 and isfinite(x) and isfinite(y)):
+            raise ValueError("invalid sprite registration")
+        return QTransform(scale, 0, 0, -scale, -x * scale, y * scale)
+    # Plain images are assumed to be tightly cropped and centered on the footprint.
+    scale = footprint.width() / image.width()
+    center = footprint.center()
+    return QTransform(scale, 0, 0, -scale, footprint.left(), center.y() + image.height() * scale / 2)
+
+
 class VehicleItem(QGraphicsItem):
-    """Vector car positioned at its model CoM in the plot's metric XY frame."""
+    """Map a cached, nose-right sprite into the vehicle CoM frame."""
 
     def __init__(self, model: ModelData | None):
         super().__init__()
-        asset = files("visualization").joinpath("assets", "eav24_v2.svg")
-        self._svg = QSvgRenderer(QByteArray(asset.read_bytes()))
-        self._bounds = QRectF(self._svg.viewBox())
-        geometry = model.geometry if model else None
-        front = model.reference_points.front_axle if model else (0, 0, 0)
-        com = model.reference_points.center_of_mass if model else (-1.3, 0, 0)
-        # EAV24 axle centers are at x=122.5/484.5, with a mean track span of 177.5 pixels.
-        # Without a model, use nominal dimensions for the illustrative car.
-        sx = (geometry.wheelbase if geometry else 3.115) / 362.0
-        sy = ((geometry.front_track + geometry.rear_track) / 2 if geometry else 1.65) / 177.5
+        self._bounds = _footprint(model)
         self._drawing = QTransform()
-        self._drawing.translate((front[0] - com[0]) - 484.5 * sx, (front[1] - com[1]) + 115.0 * sy)
-        self._drawing.scale(sx, -sy)
+        self._image = None
+        path = model.visualization.sprite_path if model else None
+        if path:
+            image = QImage(str(path))
+            try:
+                if image.isNull():
+                    raise ValueError("cannot decode image")
+                self._drawing = _registration(image, self._bounds)
+            except ValueError as error:
+                logging.getLogger(__name__).warning("Ignoring vehicle sprite %s: %s", path, error)
+            else:
+                self._image = image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+                self._bounds = QRectF(image.rect())
+        if self._image is None:
+            b = self._bounds
+            shoulder = b.right() - b.width() * .18
+            self._outline = QPolygonF([b.topLeft(), QPointF(shoulder, b.top()),
+                                       QPointF(b.right(), b.center().y()),
+                                       QPointF(shoulder, b.bottom()), b.bottomLeft()])
         self.setZValue(10)
         self.hide()
 
@@ -34,7 +72,13 @@ class VehicleItem(QGraphicsItem):
         return self._bounds
 
     def paint(self, painter, option, widget=None):
-        self._svg.render(painter, self._bounds)
+        if self._image is not None:
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            painter.drawImage(QPointF(), self._image)
+        else:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#b4c3ce"))
+            painter.drawPolygon(self._outline)
 
     def place(self, x, y, yaw, camera):
         pose = QTransform()

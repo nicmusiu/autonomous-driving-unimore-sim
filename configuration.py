@@ -282,7 +282,6 @@ class Configuration:
     scenario: ScenarioConfig | None = None
     model: ModelConfig | None = None
     collision: CollisionConfig = CollisionConfig()
-    collision_file: Path | None = None
 
     def runtime_bind_endpoint(self):
         return self.telemetry.control_bind_endpoint or self.collision.opponents.control_endpoint
@@ -314,13 +313,11 @@ def _resolve_path(base, name, value):
     return (base / value).resolve()
 
 
-def _load_collision(path, root):
-    values = _object(read_yaml(path), "collision", CollisionConfig) if path else {}
-    if "opponents" in root and "opponents" in values:
-        raise ValueError("Define opponents only in the simulation YAML")
-    # Keep older collision files usable without changing the runtime configuration.
-    settings = root.get("opponents", values.pop("opponents", {}))
-    opponents = _object(settings, "opponents", OpponentsConfig)
+def _load_collision(root):
+    values = _object(root.get("collision", {}), "collision", CollisionConfig)
+    if "opponents" in values:
+        raise ValueError("Define opponents only at the top level of the simulation YAML")
+    opponents = _object(root.get("opponents", {}), "opponents", OpponentsConfig)
     vehicles = opponents.pop("vehicles", [])
     if not isinstance(vehicles, list):
         raise ValueError("opponents.vehicles must be a YAML list")
@@ -378,18 +375,13 @@ def load_config(path=None, *, validate_timing=True):
                 raise ValueError("model.model_file is required")
             model = ModelConfig(_resolve_path(base, "model.model_file", values["model_file"]))
         gui = _object(root.get("gui", {}), "gui", GUIConfig)
-        if "collision" in root:
-            raise ValueError("Move collision settings to the file specified by collision_file")
-        collision_file = (_resolve_path(base, "collision_file", root["collision_file"])
-                          if "collision_file" in root else None)
         config = Configuration(
             SimulationConfig(**simulation), pose, ControllerConfig(**controller),
             TelemetryConfig(**_object(root.get("telemetry", {}), "telemetry", TelemetryConfig)),
             GUIConfig(**gui),
             scenario,
             model,
-            _load_collision(collision_file, root),
-            collision_file,
+            _load_collision(root),
         )
         if validate_timing:
             config.validate_timing()

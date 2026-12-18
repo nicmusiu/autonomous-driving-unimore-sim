@@ -153,7 +153,7 @@ class TrackVisualizationTests(TestCase):
             self.assertEqual(window._heading_error_value.text(), "+45.00")
             self.assertEqual(window._driver_inputs._throttle[0].value(), 60)
             self.assertTrue(window._scene._marker.isVisible())
-            self.assertAlmostEqual(window._scene._marker.mapToParent(QPointF(550, 115)).x(), 410)
+            self.assertAlmostEqual(window._scene._marker.mapToParent(QPointF(2.25, 0)).x(), 410)
 
             window._follow_button.click()
             self.assertAlmostEqual(view.viewRect().width(), 100, delta=1)
@@ -180,7 +180,7 @@ class TrackVisualizationTests(TestCase):
             publish(3.2, 430, 810, -pi + 0.01)
             after_wrap = items["Reference"].mapToParent(QPointF(400, 800))
             self.assertLess((after_wrap - before_wrap).manhattanLength(), 1)
-            nose = window._scene._marker.mapToParent(QPointF(550, 115))
+            nose = window._scene._marker.mapToParent(QPointF(2.25, 0))
             self.assertAlmostEqual(nose.x(), 0)
             self.assertGreater(nose.y(), 0)
             self.assertEqual(items["Left boundary"].transform(), window._scene._trajectory.transform())
@@ -245,29 +245,38 @@ class TrackVisualizationTests(TestCase):
         app.processEvents()
 
     @skipUnless(find_spec("PySide6") and find_spec("pyqtgraph"), "Optional GUI dependencies are unavailable")
-    def test_svg_vehicle_geometry_and_com_anchor(self):
-        with patch.dict("os.environ", {"QT_QPA_PLATFORM": "offscreen"}):
-            from PySide6.QtCore import QPointF
-            from PySide6.QtGui import QTransform
-            from pyqtgraph import mkQApp
-            from visualization.vehicle_item import VehicleItem
+    def test_sprite_geometry_and_com_anchor(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QImage, QTransform
+        from pyqtgraph import mkQApp
+        from models.model import CollisionBox, Visualization
+        from visualization.vehicle_item import VehicleItem
 
-            app = mkQApp()
-            model = load_model(Path(__file__).resolve().parents[1] / "config/models/a2rl/model.yaml")
-            item = VehicleItem(model)
-            self.assertTrue(item._svg.isValid())
-            width = (model.geometry.front_track + model.geometry.rear_track) / 2
-            com_x, com_y, _ = model.reference_points.center_of_mass
-            # The EAV24 artwork uses a 362-pixel wheelbase and 177.5-pixel mean track span.
-            anchor = QPointF(484.5 + com_x * 362 / model.geometry.wheelbase, 115 - com_y * 177.5 / width)
-            for yaw, expected in ((0, (-com_x, -com_y)), (pi / 2, (com_y, -com_x)), (-pi / 2, (-com_y, com_x))):
-                item.place(11, 23, yaw, QTransform())
-                front = item.mapToParent(QPointF(484.5, 115))
-                rear = item.mapToParent(QPointF(122.5, 115))
-                left = item.mapToParent(QPointF(484.5, 26.25))
-                right = item.mapToParent(QPointF(484.5, 203.75))
-                self.assertAlmostEqual((front - rear).manhattanLength(), model.geometry.wheelbase)
-                self.assertAlmostEqual((left - right).manhattanLength(), width)
-                np.testing.assert_allclose((front.x() - 11, front.y() - 23), expected, atol=1e-12)
-                np.testing.assert_allclose(item.mapToParent(anchor).toTuple(), (11, 23))
-            app.processEvents()
+        app = mkQApp()
+        path = self.directory / "vehicle_top.png"
+        image = QImage(500, 200, QImage.Format_RGBA8888)
+        image.fill(0)
+        image.setText("meters_per_pixel", "0.01")
+        image.setText("com_x_px", "217")
+        image.setText("com_y_px", "105")
+        self.assertTrue(image.save(str(path)))
+        model = SimpleNamespace(visualization=Visualization(sprite_path=path),
+                                collision_box=CollisionBox(5, 2, .25))
+        item = VehicleItem(model)
+        path.unlink()
+        key = item._image.cacheKey()
+        camera = QTransform().translate(3, -2)
+        for yaw, forward, left in ((0, (1, 0), (0, 1)), (pi / 2, (0, 1), (-1, 0)),
+                                   (-pi / 2, (0, -1), (1, 0))):
+            item.place(11, 23, yaw, camera)
+            anchor = item.mapToParent(QPointF(217, 105))
+            np.testing.assert_allclose(anchor.toTuple(), (14, 21))
+            for pixel, expected in ((QPointF(317, 105), forward), (QPointF(217, 5), left)):
+                np.testing.assert_allclose((item.mapToParent(pixel) - anchor).toTuple(),
+                                           expected, atol=1e-12)
+            self.assertEqual(item._image.cacheKey(), key)
+        model.visualization = Visualization()
+        fallback = VehicleItem(model)
+        self.assertIsNone(fallback._image)
+        self.assertEqual(fallback.boundingRect().center().toTuple(), (.25, 0))
+        app.processEvents()

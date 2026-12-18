@@ -31,9 +31,7 @@ class ConfigurationTests(TestCase):
         self.assertEqual(load_config(self.write({"initial_pose": {}})).initial_pose, PlanarPose())
 
     def test_runtime_control_distinguishes_bind_and_connect_addresses(self):
-        collision = self.directory / "collision.yaml"
-        collision.write_text("opponents:\n  control_endpoint: tcp://127.0.0.1:5557\n")
-        config = load_config(self.write({"collision_file": "collision.yaml"}))
+        config = load_config(self.write({"opponents": {"control_endpoint": "tcp://127.0.0.1:5557"}}))
         self.assertEqual(config.runtime_bind_endpoint(), "tcp://127.0.0.1:5557")
         self.assertEqual(config.runtime_connect_endpoint(), config.runtime_bind_endpoint())
         values = {"telemetry": {"control_bind_endpoint": "tcp://*:5557"}}

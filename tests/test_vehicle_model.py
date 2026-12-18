@@ -51,7 +51,8 @@ class VehicleModelTests(TestCase):
             "fmu_path": "car.fmu",
             "crg": {"road_file": "../road.crg", "library": "lib/grid.so"},
             "external_resources": {"working_directory": "runtime", "tire_directory": "tires"},
-            "visualization": {"vehicle_height": 1.3, "mesh_path": "cad/body.obj", "mesh_com_z": -.1},
+            "visualization": {"vehicle_height": 1.3, "mesh_path": "cad/body.obj", "mesh_com_z": -.1,
+                              "sprite_path": "assets/vehicle_top.png"},
         }, folder / "model.yaml")
         config = load_config(self.write({"model": {"model_file": "vehicle/model.yaml"}}))
         model = load_model(config.model.model_file)
@@ -61,6 +62,7 @@ class VehicleModelTests(TestCase):
         self.assertEqual(model.external_resources.working_directory, folder / "runtime")
         self.assertEqual(model.external_resources.tire_directory, folder / "tires")
         self.assertEqual(model.visualization.mesh_path, folder / "cad/body.obj")
+        self.assertEqual(model.visualization.sprite_path, folder / "assets/vehicle_top.png")
         self.assertEqual(model.visualization.mesh_com_z, -.1)
         self.assertEqual(model.visualization.vehicle_height, 1.3)
 
@@ -70,6 +72,7 @@ class VehicleModelTests(TestCase):
         self.assertIsNone(model.external_resources.tire_directory)
         self.assertIsNone(model.external_resources.working_directory)
         self.assertIsNone(model.visualization.mesh_path)
+        self.assertIsNone(model.visualization.sprite_path)
         for changes, message in (
             ({"fmu_path": ""}, "fmu_path"),
             ({"crg": {"road_file": "road.crg", "library": "grid.so", "tire_directory": "t"}}, "crg.tire_directory"),

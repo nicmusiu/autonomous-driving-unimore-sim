@@ -13,7 +13,7 @@
 
 # Self-contained export with illustrative geometry and mass properties.
 name: Educational vehicle
-fmu_path: ../../../SportCarUnimore.fmu
+fmu_path: ../../../SportCarUnimore_collision.fmu
 
 # Nominal wheelbase and track widths, plus longitudinal CoM distances [m].
 geometry:
@@ -60,16 +60,19 @@ tires:
 
 # Illustrative collision envelope [m]. Offsets point from the CoM to the box center.
 collision_box:
-  length: 5.2
+  length: 4.8
   width: 1.95
-  offset_x: 0.25
+  offset_x: -0.06
 
 # FMI 2.0 input ports for the single-brake export.
 fmu_inputs:
   steering: {type: Real, default: 0.0, command: steering}
   throttle: {type: Real, default: 0.0, command: throttle}
   brake: {type: Real, default: 0.0, command: brake}
+  collisionForces: {type: Real, size: 3, default: [0, 0, 0]}
+  collisionTorques: {type: Real, size: 3, default: [0, 0, 0]}
 
 visualization:
   vehicle_height: 1.1  # Collision outline height [m]
   mesh_path: assets/Nissan Altima 2013.obj
+  sprite_path: assets/vehicle_top.png

@@ -42,17 +42,27 @@ telemetry:
   control_bind_endpoint: tcp://127.0.0.1:5557
   # Set control_connect_endpoint separately for a wildcard bind or remote GUI.
 
-collision_file: collision.yaml
+# Wall collisions and shared contact parameters.
+collision:
+  enabled: true
+  contact_height_offset: -0.0  # [m] relative to vehicle CoM
+
+  # Tires-wall preset
+  stiffness: 1.5e+5
+  damping: 2.0e+4
+  wall_thickness: 1.0
+  friction_coefficient: 1.2
+  friction_velocity_epsilon: 0.1
 
 # Position along the reference [m], speed [m/s], and offset to the left [m].
 opponents:
   enabled: false
   vehicles:
-    - {name: Ghost 1, initial_s: 50.0, speed: 0.0, lateral_offset: 3.0}
-    - {name: Ghost 2, initial_s: 200.0, speed: 0.0, lateral_offset: -3.0}
+    - {name: Ghost 1, initial_s: 200.0, speed: 0.0, lateral_offset: 3.0}
+    - {name: Ghost 2, initial_s: 400.0, speed: 0.0, lateral_offset: -1.0}
 
 gui:
-  view_mode: "3D"
+  view_mode: "2D" # 2D, 3D
   road_color: residual  # none, standard, absolute, relative, residual
   road_wireframe: false  # overlay CRG triangle edges on a visible surface
   residual_sigma_u: 1.50  # Gaussian longitudinal smoothing [m]

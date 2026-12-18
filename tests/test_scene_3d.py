@@ -93,9 +93,9 @@ class Scene3DTests(TestCase):
     def test_educational_track_only_moves_wheels_laterally(self):
         from visualization.scene_3d import Scene3D
 
-        model = load_model(Path(__file__).resolve().parents[1] / "config/models/educational/model.yaml")
-        baseline = replace(model, visualization=replace(model.visualization, mesh_front_track=None,
-                                                        mesh_rear_track=None))
+        baseline = load_model(Path(__file__).resolve().parents[1] / "config/models/educational/model.yaml")
+        model = replace(baseline, visualization=replace(baseline.visualization, mesh_front_track=1.78,
+                                                        mesh_rear_track=1.79))
         scenes = []
         for profile in (baseline, model):
             scene = Scene3D(None, None, profile, 1.1, mesh_path=self.mesh_path)
@@ -107,7 +107,8 @@ class Scene3DTests(TestCase):
             _, old_pivot, old_mount = scenes[0]._wheels[i]
             self.assertEqual(pivot, old_pivot)
             self.assertEqual((mount.x(), mount.z()), (old_mount.x(), old_mount.z()))
-            self.assertAlmostEqual(mount.y(), (.89 if i < 2 else .895) * (-1)**i, places=6)
+            center_y = model.reference_points.front_axle[1] - model.reference_points.center_of_mass[1]
+            self.assertAlmostEqual(mount.y() - center_y, (.89 if i < 2 else .895) * (-1)**i, places=6)
             np.testing.assert_allclose(item.transform().map(pivot).toTuple(), mount.toTuple(), atol=1e-6)
 
     def test_world_translation_and_right_hand_roll_pitch_yaw(self):
