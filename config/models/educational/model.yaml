@@ -13,7 +13,7 @@
 
 # Self-contained export with illustrative geometry and mass properties.
 name: Educational vehicle
-fmu_path: ../../../SportCarUnimore_collision.fmu
+fmu_path: ../../../SportCarUnimore_v2.fmu
 
 # Nominal wheelbase and track widths, plus longitudinal CoM distances [m].
 geometry:
