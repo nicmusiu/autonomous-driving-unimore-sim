@@ -18,7 +18,7 @@ model:
 
 # Execution mode and control tuning. Lookahead is in m and target speed in m/s.
 controller:
-  mode: local
+  mode: remote
   startup_timeout: 30.0  # Wall-clock seconds to wait for the first command.
   # local (basic) controller for sim debugging
   lateral:
@@ -32,8 +32,8 @@ controller:
   gear_controller:
     enabled: true
     n_gears: 5
-    rpm_up: 7000
-    rpm_down: 4000
+    rpm_up: 4500
+    rpm_down: 2000
     min_shift_time: 0.5
 
 # Enable the optional ZeroMQ telemetry publisher.
