@@ -39,7 +39,7 @@ htmlcov/
 
 # Locally supplied FMU archives
 *.[fF][mM][uU]
-/scenarios/*/*.json
+#/scenarios/*/*.json
 /config/models/*/*.json
 /config/models/*/*.yaml
 /config/models/*/*.yml
