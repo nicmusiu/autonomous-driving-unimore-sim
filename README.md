@@ -6,10 +6,10 @@ The built-in controller implements Pure Pursuit lateral control and proportional
 
 ## Install
 
-Use Python 3.12 and a virtual environment. Run the commands from the repository root.
+Use Python 3 and a virtual environment. Run the commands from the repository root.
 
 ```sh
-python3.12 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
 # Optional desktop dashboard
@@ -22,7 +22,7 @@ Set `model.model_file` in [config/simulation.yaml](config/simulation.yaml). Path
 
 | Profile | Required for simulation |
 | --- | --- |
-| [models/educational/model.yaml](config/models/educational/model.yaml) | Local `SportCarUnimore_collision.fmu`. No CRG, native bridge or tire files are needed. |
+| [models/educational/model.yaml](config/models/educational/model.yaml) | Local `SportCarUnimore_v2.fmu`. No CRG, native bridge or tire files are needed. |
 <!-- | [models/a2rl/model.yaml](config/models/a2rl/model.yaml) | A2RL four-brake archive, its external resources and the [OpenCRG bridge](docs/crg-initialization.md#setup). Set `collision.enabled: true` in `config/simulation.yaml` for physical collisions. | -->
 
 The 3D viewer also needs the OBJ referenced by the profile. Headless runs and the 2D viewer can omit CAD assets. Restart the GUI after switching profiles. Each profile keeps its local CAD files under `config/models/<profile>/assets/`.
