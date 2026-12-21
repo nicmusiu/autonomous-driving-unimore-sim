@@ -60,6 +60,22 @@ opponents:
   vehicles:
     - {name: Ghost 1, initial_s: 200.0, speed: 0.0, lateral_offset: 3.0}
     - {name: Ghost 2, initial_s: 400.0, speed: 0.0, lateral_offset: -1.0}
+    - {name: Ghost 3, initial_s: 500.0, speed: 0.0, lateral_offset: 1.0}
+    - {name: Ghost 4, initial_s: 700.0, speed: 0.0, lateral_offset: 0.0}
+    - {name: Ghost 5, initial_s: 1000.0, speed: 0.0, lateral_offset: -1.0}
+    - {name: Ghost 6, initial_s: 1200.0, speed: 0.0, lateral_offset: -1.0}
+    - {name: Ghost 7, initial_s: 1250.0, speed: 0.0, lateral_offset: 1.0}
+    - {name: Ghost 8, initial_s: 1400.0, speed: 0.0, lateral_offset: -1.0}
+    - {name: Ghost 9, initial_s: 1420.0, speed: 0.0, lateral_offset: 1.5}
+    - {name: Ghost 10, initial_s: 1500.0, speed: 0.0, lateral_offset: 0.5}
+    - {name: Ghost 11, initial_s: 1520.0, speed: 0.0, lateral_offset: 0.5}
+    - {name: Ghost 12, initial_s: 1540.0, speed: 0.0, lateral_offset: 0.5}
+    - {name: Ghost 13, initial_s: 1560.0, speed: 0.0, lateral_offset: 0.5}
+    - {name: Ghost 14, initial_s: 2000.0, speed: 0.0, lateral_offset: -0.5}
+    - {name: Ghost 15, initial_s: 2020.0, speed: 0.0, lateral_offset: 4.0}
+    - {name: Ghost 16, initial_s: 2040.0, speed: 0.0, lateral_offset: -3.0}
+    - {name: Ghost 17, initial_s: 2060.0, speed: 0.0, lateral_offset: 0.5}
+  
 
 gui:
   view_mode: "2D" # 2D, 3D
